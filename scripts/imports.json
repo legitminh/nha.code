@@ -1,0 +1,15 @@
+[
+  {
+    "id": "qi-feng-le",
+    "title": "Qi Feng Le (起风了)",
+    "composer": "Yu Takahashi",
+    "tags": [
+      "eastern"
+    ],
+    "file": "scripts/imports/qi-feng-le.mid",
+    "options": {
+      "hands": "split",
+      "split": 60
+    }
+  }
+]
