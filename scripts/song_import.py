@@ -20,8 +20,8 @@ Options (all saved per song):
   grid         ticks per quarter note to snap MIDI to; auto picks the coarsest grid that
                fits the notes (from 1 up to 48, triplets included). Default auto.
   hands        tracks: one hand per track (a track named left/LH/bass, or else the lower
-               of two tracks, is the left hand); split: by pitch; auto: tracks when the
-               file has two or more note tracks, else split. Default auto.
+               of two tracks, is the left hand); split: by pitch; auto: tracks when two or
+               more tracks each hold at least 10% of the notes, else split. Default auto.
   split        lowest right-hand MIDI note when splitting by pitch. Default 60 (middle C).
   tempo_scale  multiply every tempo (0.8 = 20% slower). Default 1.
   pickup       length of a pickup (anacrusis) in quarter notes, for MIDI, whose files don't
@@ -185,7 +185,10 @@ def assign_hands(notes, tracks, mode, split):
     for note in notes:
         voices.setdefault(note['voice'], []).append(note['midi'])
     if mode == 'auto':
-        mode = 'tracks' if len(voices) >= 2 else 'split'
+        # Tracks only when at least two of them carry a real share of the notes: a file with
+        # one big track (both hands) and a stray few-note track is split by pitch.
+        big = sum(1 for pitches in voices.values() if len(pitches) >= 0.1 * len(notes))
+        mode = 'tracks' if big >= 2 else 'split'
     if mode == 'split':
         for note in notes:
             note['left'] = note['midi'] < split

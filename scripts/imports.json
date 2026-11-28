@@ -6,10 +6,6 @@
     "tags": [
       "eastern"
     ],
-    "file": "scripts/imports/qi-feng-le.mid",
-    "options": {
-      "hands": "split",
-      "split": 60
-    }
+    "file": "scripts/imports/qi-feng-le.mid"
   }
 ]
