@@ -161,7 +161,13 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
   await activate(page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /back$/ }));
   // A key needs a held press to sound; an instant click releases before audio starts.
   const key = page.locator('[data-note="7-11"] button');
-  await (browserName === 'webkit' ? key.tap() : key.click({ delay: 100 }));
+  if (browserName === 'webkit') {
+    // Menus are overlay pages outside the keyboard, so this is the first touch on it:
+    // like mobile Safari, it only unlocks audio. The next touch sounds.
+    await key.tap();
+    await page.waitForTimeout(200);
+    await key.tap();
+  } else await key.click({ delay: 100 });
   await expect.poll(() => page.evaluate(() => (window as any).__audioProbe.starts.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).__audioProbe.starts[0].rate)).toBeCloseTo(2 ** (8 / 12));
   await page.screenshot({ path: 'test-results/nhacode-range-6-8.png' });

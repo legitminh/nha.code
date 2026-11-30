@@ -9,8 +9,10 @@
 
   let { open = $bindable(false), transposed, instrumentId, range, margins, lineWidths,
     ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
-    playback, onplayback, playbackInstrumentId, onplaybackinstrument }: {
+    playback, onplayback, playbackInstrumentId, onplaybackinstrument, onactivate }: {
     open?: boolean;
+    /** Runs inside each completed press in Settings, which opens as an overlay page outside the app's own element. */
+    onactivate?: () => void;
     transposed: boolean;
     instrumentId: string;
     range: string;
@@ -93,6 +95,8 @@
       (event.currentTarget as HTMLInputElement).blur();
     }
   }
+  // Menus are overlay pages moved to <body>, outside <main>, so presses in them report here to unlock mobile audio.
+  const gesture = { on_pressed_up: (event: { cancelled: boolean }) => { if (!event.cancelled) onactivate?.(); } };
 </script>
 
   <SubKeyframe label="Settings" enterTrigger="esc" class="settings-menu" bind:open
@@ -108,9 +112,11 @@
       </svg>
     {/snippet}
     {#snippet children(menu)}
+      <div class="menu-gesture" use:interaction={gesture}>
       <!-- Settings for the keyboard pane -->
       <SubKeyframe label="Keyboard pane" class="margin-menu pane-menu" onclose={applyRange}>
         {#snippet children(kb)}
+          <div class="menu-gesture" use:interaction={gesture}>
           <SubKeyframe label={`Instrument: ${instrument.name}`} items={choices} class="instrument-select" />
           <div class="octave-range">
             <span>Octave range</span>
@@ -134,17 +140,21 @@
             disabled={!kb.active} onchange={onkeyborder} />
           <SubKeyframe label="Margins" class="margin-menu">
             {#snippet children(sub)}
+              <div class="menu-gesture" use:interaction={gesture}>
               {#each SIDES as side}
                 <BoxInput label={sideName(side)} value={margins[side]} min={0} max={MARGIN_MAX} step={MARGIN_STEP}
                   disabled={!sub.active} onchange={(value) => onmargin(side, value)} />
               {/each}
+              </div>
             {/snippet}
           </SubKeyframe>
+          </div>
         {/snippet}
       </SubKeyframe>
       <!-- Settings for the sheet pane -->
       <SubKeyframe label="Sheet pane" class="margin-menu pane-menu">
         {#snippet children(sh)}
+          <div class="menu-gesture" use:interaction={gesture}>
           <Button on_close={() => onseparatehands(!separateHands)}>Hands: {separateHands ? 'Separate' : 'Together'}</Button>
           <Button on_close={() => onrepeatmode(REPEAT_MODES[(REPEAT_MODES.indexOf(repeatMode) + 1) % REPEAT_MODES.length])}
             >Repetition: {REPEAT_NAMES[repeatMode]}</Button>
@@ -164,6 +174,7 @@
             <BoxInput label={name} value={lineWidths[line]} min={LINE_MIN} max={LINE_MAX} step={LINE_STEP}
               disabled={!sh.active} onchange={(value) => online(line, value)} />
           {/each}
+          </div>
         {/snippet}
       </SubKeyframe>
       <!-- Settings for the whole app -->
@@ -173,5 +184,6 @@
         <Button on_close={() => zoom(-1)} disabled={min_box.value <= 12}>Decrease</Button>
       </div>
       <div class="theme-setting"><span>Theme:</span> <ThemeToggle /></div>
+      </div>
     {/snippet}
   </SubKeyframe>

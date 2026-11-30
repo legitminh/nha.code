@@ -277,7 +277,7 @@
       on_cursor_exit: (event) => { if (event.pointer_type !== 'touch') releaseMouse(); } }}
     style:--key-border={keyBorder} style:--rows={transposed ? octaves.length : 12} style:--columns={transposed ? 12 : octaves.length}>
     <div class="settings-bar">
-      <Settings bind:open={settingsOpen} {transposed} {instrumentId} {range}
+      <Settings bind:open={settingsOpen} onactivate={activateAudio} {transposed} {instrumentId} {range}
         ontranspose={setTransposed} oninstrument={selectInstrument} onrange={selectRange}
         {margins} onmargin={setMargin} {lineWidths} online={setLineWidth}
         {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
