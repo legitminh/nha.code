@@ -162,11 +162,11 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
   // A key needs a held press to sound; an instant click releases before audio starts.
   const key = page.locator('[data-note="7-11"] button');
   if (browserName === 'webkit') {
-    // Menus are overlay pages outside the keyboard, so this is the first touch on it:
-    // like mobile Safari, it only unlocks audio. The next touch sounds.
+    // This is the first touch on the keyboard itself. Depending on the WebKit build it may
+    // only unlock audio, as on mobile Safari; then the next touch sounds.
     await key.tap();
-    await page.waitForTimeout(200);
-    await key.tap();
+    await page.waitForTimeout(300);
+    if (await page.evaluate(() => (window as any).__audioProbe.starts.length) === 0) await key.tap();
   } else await key.click({ delay: 100 });
   await expect.poll(() => page.evaluate(() => (window as any).__audioProbe.starts.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).__audioProbe.starts[0].rate)).toBeCloseTo(2 ** (8 / 12));
