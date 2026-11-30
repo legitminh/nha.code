@@ -52,11 +52,14 @@ test('a narrow toolbar wraps whole items onto new rows instead of squeezing them
       expect(overlap).toBe(false);
     }
   }
-  // A menu opens below the whole toolbar, however many rows it takes.
+  // A menu opens as a page over the whole app, spanning the width without horizontal scrolling.
   await page.keyboard.press('t');
-  const bar = (await page.locator('.settings-bar').boundingBox())!;
-  const panel = (await page.locator('.metronome-menu > .subkeyframe-panel').boundingBox())!;
-  expect(panel.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  const overlay = page.locator('.subkeyframe-overlay').filter({ has: page.getByRole('region', { name: 'metronome' }) });
+  const layer = (await overlay.boundingBox())!;
+  expect(layer.x).toBe(0);
+  expect(layer.y).toBe(0);
+  expect(layer.width).toBe(420);
+  expect(await overlay.locator('.subkeyframe-panel').evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
 });
 
 test('Für Elise renders as wrapped streams of hex digits with octave lines', async ({ page }) => {
@@ -126,7 +129,7 @@ test('song menu sits on the toolbar and keyboard margins are min-box number fiel
   const left = page.getByRole('spinbutton', { name: 'Left' });
   await left.fill('0.5'); // half a min-box: 24px at the default 48px
   await left.press('Enter');
-  const panel = (await page.locator('.settings-bar .settings-menu > .subkeyframe-panel').boundingBox())!;
+  const panel = (await page.getByRole('region', { name: 'Margins', exact: true }).boundingBox())!;
   for (const field of await page.locator('.box-input input').all()) {
     const box = (await field.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
@@ -505,7 +508,7 @@ test('playback and metronome menus have Keyflow speed sliders that are remembere
   const playbackSpeed = page.getByRole('slider', { name: 'Playback speed' });
   await expect(playbackSpeed).toHaveAttribute('aria-valuenow', '1');
   // Keyflow's slider buttons step it; each press moves one 0.05 step.
-  const playbackPanel = page.locator('.playback-menu .speed-setting');
+  const playbackPanel = page.locator('.speed-setting');
   await playbackPanel.getByRole('button', { name: /Decrease Playback speed/ }).click();
   await playbackPanel.getByRole('button', { name: /Decrease Playback speed/ }).click();
   await expect(playbackSpeed).toHaveAttribute('aria-valuenow', '0.9');

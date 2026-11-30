@@ -284,8 +284,8 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.16.0**, latest release verified on 2026-11-26, from upstream revision
-`f8700cc` (archive SHA-256 `c2bef09cea1850be66feab906ed19f412b47fee693520d1650168f92138005d2`).
+Version **0.17.0**, latest release verified on 2026-11-30, from upstream revision
+`197edfe` (archive SHA-256 `3f25c9f61daaab63dbf8a8e53ff391422cb386e82a4159df412be63ec9296367`).
 The official release archive is committed in `vendor/` and locked in
 `package-lock.json`, so a clean checkout needs no Keyflow source build.
 Source: https://github.com/legitminh/keyflow
@@ -294,8 +294,9 @@ Source: https://github.com/legitminh/keyflow
 Keyflow handles mouse/pen tracking, touch hit testing under implicit capture,
 contact aggregation, cancellation and native keyboard activation. Its interaction
 action ends a mouse hold even after gliding away from the key where it began.
-`SubKeyframe` owns settings and instrument dropdown frames, item buttons, outside
-dismissal, Back/Escape behavior and focus restoration. Native single-line endpoint
+`SubKeyframe` owns the settings, song, playback, metronome, export and instrument
+menus, each opened as a full-width overlay page stacked over the app, with item
+buttons, Back/Escape behavior and focus restoration. Native single-line endpoint
 inputs use Keyflow's interaction action and menu activation state; input handlers
 filter digits and commit on Enter/blur. The app adds no document/window input
 listeners or custom button gesture implementation.

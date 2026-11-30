@@ -5,8 +5,9 @@ html {
   user-select: none;
 }
 
-.settings-menu .subkeyframe-panel,
-.settings-menu .subkeyframe-panel * {
+/* Menus open as Keyflow overlay pages moved to <body>; their text stays selectable. */
+.subkeyframe-overlay .subkeyframe-panel,
+.subkeyframe-overlay .subkeyframe-panel * {
   -webkit-user-select: text;
   user-select: text;
 }
@@ -99,20 +100,6 @@ main.transposed { --rows: 8; --columns: 12; }
 .song-select { position: relative; }
 .song-select > .subkeyframe-trigger { white-space: nowrap; }
 .song-select > .subkeyframe-trigger .content { background: transparent; }
-/* The song selection screen covers everything below the toolbar. */
-.settings-bar .song-select > .subkeyframe-panel {
-  position: fixed;
-  inset: var(--bar-height, var(--min-box)) 0 0 0;
-  z-index: 2;
-  box-sizing: border-box;
-  overflow-y: auto;
-  margin: 0;
-  padding: .5rem;
-  color: var(--primary);
-  background: var(--background);
-  border-top: 1px solid var(--primary);
-  font: var(--text-size) / var(--min-box) var(--font-mono);
-}
 .song-screen { display: flex; flex-direction: column; gap: .5rem; max-width: calc(var(--min-box) * 24); }
 .song-search .text-entry, .song-search textarea {
   box-sizing: border-box;
@@ -140,7 +127,6 @@ main.transposed { --rows: 8; --columns: 12; }
 .song-results li.current button { border-width: 3px; }
 .song-results .content { display: flex; flex-wrap: wrap; column-gap: 1ch; }
 .song-meta { color: var(--tertiary); }
-.song-select .subkeyframe-panel .route { margin-right: .5rem; }
 
 .settings-menu > .subkeyframe-trigger {
   display: flex;
@@ -166,29 +152,22 @@ main.transposed { --rows: 8; --columns: 12; }
 .settings-menu > .subkeyframe-trigger:hover .route,
 .settings-menu > .subkeyframe-trigger:focus-visible .route { visibility: visible; }
 
-.settings-bar .settings-menu > .subkeyframe-panel {
-  position: fixed;
-  inset: var(--bar-height, var(--min-box)) auto auto .5rem;
-  z-index: 2;
+/* Every menu (settings, song, playback, metronome, export) is a Keyflow overlay page.
+   Keyflow moves it to <body>, so it is styled by .subkeyframe-overlay, not its trigger's class. */
+.subkeyframe-overlay > .subkeyframe-panel {
   box-sizing: border-box;
-  width: min(calc(var(--min-box) * 12), calc(100vw - 1rem));
-  max-height: calc(100dvh - var(--bar-height, var(--min-box)) - 8px);
-  overflow-y: auto;
-  margin: 0;
   padding: 1rem;
   color: var(--primary);
   background: var(--background);
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
   font: var(--text-size) / var(--min-box) var(--font-mono);
 }
-
-.settings-menu .subkeyframe-panel button { font-size: var(--text-size); line-height: var(--min-box); text-align: left; }
-.settings-menu .subkeyframe-panel > button,
+.subkeyframe-overlay .subkeyframe-panel button { font-size: var(--text-size); line-height: var(--min-box); text-align: left; }
 .instrument-select > button,
-.instrument-select .subkeyframe-items button { display: block; width: 100%; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
-.settings-menu .button .content, .settings-menu .button .pending_route { background: var(--background); }
-.settings-menu .subkeyframe-panel .route { margin-right: .5rem; }
+.subkeyframe-overlay .subkeyframe-items button,
+.subkeyframe-overlay .subkeyframe-back { display: block; width: 100%; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
+.settings-menu .button .content, .settings-menu .button .pending_route,
+.subkeyframe-overlay .button .content, .subkeyframe-overlay .button .pending_route { background: var(--background); }
+.subkeyframe-overlay .subkeyframe-panel .route { margin-right: .5rem; }
 .octave-range .keyflow-textbox { margin: .25rem 0 0; }
 .min-box-setting { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; margin-top: .25rem; }
 .min-box-setting > span { flex-basis: 100%; }
@@ -269,28 +248,10 @@ main .piano-matrix.keyflow-keyboard {
 .theme-setting { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
 .theme-setting button { flex: 1; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 
-/* Toolbar menus (playback, metronome): a text trigger with its panel dropping below the toolbar. */
+/* Toolbar menus (playback, metronome, export): a text trigger that opens an overlay page. */
 .toolbar-menu { position: relative; }
 .toolbar-menu > .subkeyframe-trigger { white-space: nowrap; }
 .toolbar-menu > .subkeyframe-trigger .content { background: transparent; }
-.settings-bar .toolbar-menu > .subkeyframe-panel {
-  position: fixed;
-  inset: var(--bar-height, var(--min-box)) auto auto .5rem;
-  z-index: 2;
-  box-sizing: border-box;
-  width: min(calc(var(--min-box) * 12), calc(100vw - 1rem));
-  max-height: calc(100dvh - var(--bar-height, var(--min-box)) - 8px);
-  overflow-y: auto;
-  margin: 0;
-  padding: 1rem;
-  color: var(--primary);
-  background: var(--background);
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
-  font: var(--text-size) / var(--min-box) var(--font-mono);
-}
-.toolbar-menu .subkeyframe-panel button { display: block; width: 100%; text-align: left; }
-.toolbar-menu .subkeyframe-items button { border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 .metronome-settings { display: flex; flex-direction: column; gap: .25rem; }
 .metronome-row { display: flex; align-items: center; gap: .5rem; }
 .metronome-row > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

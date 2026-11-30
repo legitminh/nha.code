@@ -135,7 +135,7 @@ test('settings transposes display while preserving pitches and releases active n
   await settings.click();
   await keyboardMenu(page);
   await page.getByRole('button', { name: /Transpose display/ }).click();
-  await settings.click();
+  await closeSettings(page);
   await expect(page.locator('.piano-row')).toHaveCount(12);
   await expect(page.locator('.piano-row').first().locator('.piano-cell')).toHaveCount(8);
   await expect(page.getByRole('region', { name: 'Settings', exact: true })).toHaveCount(0);
@@ -157,8 +157,11 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
     .toEqual(['6-0', '7-0']);
   expect(await page.locator('.piano-cell').evaluateAll((cells) => [...new Set(cells.map((cell) => cell.getAttribute('data-note')!.split('-')[0]))]))
     .toEqual(['6', '7']);
-  await activate(page.getByRole('button', { name: 'Settings', exact: true }));
-  await activate(page.locator('[data-note="7-11"] button'));
+  await activate(page.getByRole('region', { name: 'Keyboard pane', exact: true }).getByRole('button', { name: /back$/ }));
+  await activate(page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /back$/ }));
+  // A key needs a held press to sound; an instant click releases before audio starts.
+  const key = page.locator('[data-note="7-11"] button');
+  await (browserName === 'webkit' ? key.tap() : key.click({ delay: 100 }));
   await expect.poll(() => page.evaluate(() => (window as any).__audioProbe.starts.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).__audioProbe.starts[0].rate)).toBeCloseTo(2 ** (8 / 12));
   await page.screenshot({ path: 'test-results/nhacode-range-6-8.png' });
@@ -179,7 +182,7 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
   await upper.press('Enter');
   await expect(page.locator('.piano-cell')).toHaveCount(96);
   await lower.fill('6');
-  await activate(page.getByRole('button', { name: 'Settings', exact: true }));
+  await activate(page.getByRole('region', { name: 'Keyboard pane', exact: true }).getByRole('button', { name: /back$/ }));
   await expect(page.getByRole('main')).toHaveAttribute('data-range', '[6,8)');
   await expect(page.locator('.piano-cell')).toHaveCount(24);
 });
@@ -328,8 +331,11 @@ test('settings reveal Escape on hover and nested SubKeyframes return one level a
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  // An overlay page blocks the app: an outside click does not close it, Back does.
   await settings.click();
   await page.mouse.click(1000, 10);
+  await expect(settings).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /back$/ }).click();
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 });
 
