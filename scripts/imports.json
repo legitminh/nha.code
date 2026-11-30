@@ -7,5 +7,14 @@
       "eastern"
     ],
     "file": "scripts/imports/qi-feng-le.mid"
+  },
+  {
+    "id": "rubia",
+    "title": "Rubia",
+    "composer": "Zhou Shen",
+    "tags": [
+      "eastern"
+    ],
+    "file": "scripts/imports/rubia.mid"
   }
 ]
