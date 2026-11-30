@@ -19,6 +19,8 @@ export interface SheetLine extends LineSize { svg: SVGSVGElement }
 /** The PDF's built-in fonts: monospace text in Courier, serif (the trill's *tr*) in Times. */
 function pdfFont(family: string) {
   const first = family.split(',')[0].trim().replace(/["']/g, '').toLowerCase();
+  // Monospace families (Keyflow's default Noto Sans Mono included) map to Courier.
+  if (/mono|code|courier/.test(first)) return 'courier';
   return /serif/.test(first) && !/sans/.test(first) ? 'times' : /sans/.test(first) ? 'helvetica' : 'courier';
 }
 
