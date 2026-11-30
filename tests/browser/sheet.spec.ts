@@ -290,9 +290,9 @@ test('Settings can show the left and right hands as separate streams', async ({ 
 test('score markings sit above the first stream, and order inversion flips each stream', async ({ page }) => {
   await page.getByRole('button', { name: /^Sheet/ }).click();
   const system = page.locator('.sheet-stream-box').first();
-  // Für Elise opens at 100 bpm, piano; time signatures are left out.
-  // The source marks ♩=100 in 3/8, far too fast; songs.json scales it to a usual Poco moto (♩=65).
-  await expect(system.locator('.sheet-mark').first()).toHaveText('bpm=65 p');
+  // Für Elise opens at f=0.722 (measures per second), piano; time signatures are left out.
+  // The source marks ♩=100 in 3/8, far too fast; songs.json scales it to a usual Poco moto (♩=65 is 0.722 measures a second).
+  await expect(system.locator('.sheet-mark').first()).toHaveText('f=0.722 p');
   // Markings that would overlap move to a new row instead.
   const boxes = await page.locator('.sheet-marks').first().locator('.sheet-mark, .hairpin').evaluateAll((items) => items.map((item) => {
     const box = item.getBoundingClientRect();

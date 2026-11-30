@@ -1,7 +1,5 @@
-import type { Articulation, SongMark, SongMeasure } from './types';
-import { fullLengths, sectionLabel, type DisplayItem } from './repeats.ts';
-
-export { fullLengths };
+import { cellsOf, formatF, onGrid, type Articulation, type SongMark, type SongMeasure } from './types.ts';
+import { sectionLabel, type DisplayItem } from './repeats.ts';
 
 /** A0 is the lowest key; octaves start at A, matching the piano grid. */
 const A0 = 21;
@@ -14,6 +12,11 @@ export type SheetNote = {
   frame: number;
   /** Number of columns the note covers (at least 1). */
   frames: number;
+  /**
+   * Columns per cell of the note's own line: the digit fills its first cell and each further
+   * cell it is held shows one dash. 1 unless lines of the measure have different resolutions.
+   */
+  step: number;
   /** A continuation from the previous measure: draw only the hold line. */
   tied: boolean;
   /** A grace note: its own narrow column just before the note it leads into. */
@@ -25,6 +28,10 @@ export type SheetNote = {
   skip: boolean;
   midi: number;
   art: Articulation[];
+  /** The editor's line the note is on, if any. */
+  level?: number;
+  /** The editor's cursor placeholder: an empty cell with room for a digit. */
+  cursor?: boolean;
 };
 
 export type MeasureLayout = {
@@ -33,7 +40,7 @@ export type MeasureLayout = {
   index: number;
   /** Every played-measure index this measure stands for: the playhead and autoscroll find it by them. */
   plays: number[];
-  /** Ticks to add to a position in played measure k to place it here (a joined pickup). */
+  /** Fraction of a measure to add to a position in played measure k to place it here (a joined pickup). */
   offsets?: Record<number, number>;
   /** The measure this was laid out from (pedal marks come from it). */
   song?: SongMeasure;
@@ -43,18 +50,20 @@ export type MeasureLayout = {
   repeat?: SongMeasure['repeat'];
   ending?: number[];
   jump?: SongMeasure['jump'];
-  /** Ticks per time frame. */
+  /** Grid cells in a full measure (see onGrid): the lines' resolutions on one common grid. */
   resolution: number;
   /**
-   * Width in columns. Each time frame is one column; grace notes and rolled-chord
+   * Width in columns. Each grid cell is one column; grace notes and rolled-chord
    * marks get extra columns just before the frame they lead into. The columns come
    * from both hands, so a hand's stream lines up with the other hand's.
    */
   frames: number;
+  /** Display width of one column, in cells: the measure is as wide as its finest line. */
+  unit: number;
   /** columnOf[f] is the column of time frame f (one entry per frame, plus the end). */
   columnOf: number[];
   /**
-   * Columns of time frames a short measure lacks against its time signature: before a
+   * Columns of time frames a short measure lacks against a full one: before a
    * pickup (the song's first measure), after any other short measure. Each shows a tall
    * cross over the whole stream: that time is removed (played instantly).
    */
@@ -69,12 +78,14 @@ export type MeasureLayout = {
   marks: MeasureMark[];
 };
 
-/** A marking on a measure column; 'section' is a programmatic `[§ id` or `]`. */
-export type MeasureMark = { start: number; kind: SongMark['kind'] | 'section'; text: string; frame: number };
+/** A marking on a measure column; 'tempo' is the measure frequency (f=…), 'section' a programmatic `[§ id` or `]`. */
+export type MeasureMark = { kind: SongMark['kind'] | 'tempo' | 'section'; text: string; frame: number };
 
 export type StreamLayout = {
   measures: MeasureLayout[];
   frames: number;
+  /** x[c] is where column c starts, in display cells (x[frames] is the stream's width). */
+  x: number[];
 };
 
 /** Modifiers drawn beside the digit (above or below) and so given their own room. Arpeggios sit to the left. */
@@ -89,24 +100,24 @@ export function digitOf(midi: number): string {
   return ((((midi - A0) % 12) + 12) % 12).toString(16);
 }
 
-/** The column a tick falls in. */
-export function columnAt(measure: MeasureLayout, tick: number): number {
-  const frame = Math.max(0, Math.min(measure.columnOf.length - 2, Math.floor(tick / measure.resolution)));
+/** The column a position falls in; `offset` is the fraction of a measure from the measure's start. */
+export function columnAt(measure: MeasureLayout, offset: number): number {
+  const frame = Math.max(0, Math.min(measure.columnOf.length - 2, Math.floor(offset * measure.resolution + 1e-9)));
   return measure.columnOf[frame];
 }
 
 /**
- * Lays out one measure, or one hand of it. The columns always come from every note in
- * the measure (both hands), so the left and right streams share the stream's columns:
- * a column added for one hand's grace note or rolled chord is a skip in the other hand.
+ * Lays out one measure, or one hand of it, on its common grid (see onGrid). The columns always
+ * come from every note in the measure (both hands), so the left and right streams share the
+ * stream's columns: a column added for one hand's grace note or rolled chord is a skip in the other hand.
  * Vertical placement happens per stream, in `stackStream`.
  */
-export function layoutMeasure(measure: SongMeasure, index = 0, hand?: 'left' | 'right', full = measure.duration, pickup = index === 0): MeasureLayout {
-  const resolution = measure.resolution;
-  const timeFrames = Math.max(1, Math.round(measure.duration / resolution));
-  const missing = Math.max(0, Math.round((full - measure.duration) / resolution));
-  const usable = measure.notes.filter((note) => note.midi >= A0 && note.start < measure.duration && (note.grace || note.duration > 0));
-  const frameOf = (tick: number) => Math.min(timeFrames - 1, Math.floor(tick / resolution));
+export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'right', pickup = index === 0): MeasureLayout {
+  const measure = onGrid(source);
+  const timeFrames = Math.max(1, Math.round(cellsOf(measure)));
+  const missing = Math.max(0, Math.round(measure.resolution - cellsOf(measure)));
+  const usable = measure.notes.filter((note) => note.midi >= A0 && note.at < timeFrames && (note.grace || note.len > 0));
+  const frameOf = (at: number) => Math.max(0, Math.min(timeFrames - 1, Math.floor(at + 1e-9)));
   const handOf = (note: SongMeasure['notes'][number]) => note.hand ?? 'right';
 
   // Extra columns before a frame: one per grace note (per hand, the longest run) and one for a rolled chord.
@@ -114,7 +125,7 @@ export function layoutMeasure(measure: SongMeasure, index = 0, hand?: 'left' | '
   const graceRuns = new Map<string, number>();
   for (const note of usable) {
     if (!note.grace) continue;
-    const key = `${frameOf(note.start)}:${handOf(note)}`;
+    const key = `${frameOf(note.at)}:${handOf(note)}`;
     graceRuns.set(key, (graceRuns.get(key) ?? 0) + 1);
   }
   for (const [key, count] of graceRuns) {
@@ -122,7 +133,7 @@ export function layoutMeasure(measure: SongMeasure, index = 0, hand?: 'left' | '
     pad[frame] = Math.max(pad[frame], count);
   }
   const isRolled = (note: SongMeasure['notes'][number]) => !note.grace && !!note.art?.includes('arpeggio');
-  const rolled = new Set(usable.filter(isRolled).map((note) => frameOf(note.start)));
+  const rolled = new Set(usable.filter(isRolled).map((note) => frameOf(note.at)));
   for (const frame of rolled) pad[frame] += 1;
   const columnOf: number[] = [];
   let column = pickup ? missing : 0;
@@ -141,7 +152,7 @@ export function layoutMeasure(measure: SongMeasure, index = 0, hand?: 'left' | '
   const seen = new Map<string, number>();
   for (const note of mine) {
     if (!note.grace) continue;
-    const frame = frameOf(note.start);
+    const frame = frameOf(note.at);
     const key = `${frame}:${handOf(note)}`;
     const position = seen.get(key) ?? 0;
     seen.set(key, position + 1);
@@ -157,28 +168,34 @@ export function layoutMeasure(measure: SongMeasure, index = 0, hand?: 'left' | '
       start = graceColumn.get(note)!;
       end = start + 1;
     } else {
-      const first = frameOf(note.start);
-      const last = Math.min(timeFrames, Math.max(first + 1, Math.round((note.start + note.duration) / resolution)));
+      const first = frameOf(note.at);
+      const last = Math.min(timeFrames, Math.max(first + 1, Math.round(note.at + note.len)));
       start = columnOf[first];
       end = columnOf[last - 1] + 1;
     }
     const octave = octaveOf(note.midi);
-    placed.push({ octave, digit: digitOf(note.midi), frame: start, frames: end - start, tied: !!note.tied,
-      grace: !!note.grace, skip: false, midi: note.midi, art: note.art ?? [] });
+    placed.push({ octave, digit: digitOf(note.midi), frame: start, frames: end - start, step: note.grace ? 1 : note.step, tied: !!note.tied,
+      grace: !!note.grace, skip: false, midi: note.midi, art: note.art ?? [], ...(note.level !== undefined ? { level: note.level } : {}) });
     for (let c = start; c < end; c++) reach[c] = Math.max(reach[c], octave);
   }
 
   // Skips: extra columns this hand does not use (its own grace notes and rolled chords use theirs).
   const used = new Set(graceColumn.values());
-  for (const note of mine) if (isRolled(note)) used.add(columnOf[frameOf(note.start)] - 1);
+  for (const note of mine) if (isRolled(note)) used.add(columnOf[frameOf(note.at)] - 1);
   for (let f = 0; f < timeFrames; f++) {
     for (let c = columnOf[f] - pad[f]; c < columnOf[f]; c++) {
-      if (!used.has(c)) placed.push({ octave: 0, digit: '', frame: c, frames: 1, tied: false, grace: true, skip: true, midi: -1, art: [] });
+      if (!used.has(c)) placed.push({ octave: 0, digit: '', frame: c, frames: 1, step: 1, tied: false, grace: true, skip: true, midi: -1, art: [] });
     }
   }
 
-  const marks: MeasureMark[] = (measure.marks ?? []).map((mark) => ({ ...mark, frame: columnOf[frameOf(mark.start)] }));
-  return { number: measure.number, index, plays: [index], resolution, frames, columnOf, deleted, notes: placed, reach, marks };
+  // The measure frequency shows like a tempo marking wherever it is set or changes.
+  const marks: MeasureMark[] = [
+    ...(measure.f !== undefined ? [{ kind: 'tempo' as const, text: formatF(measure.f), frame: columnOf[0] }] : []),
+    ...(measure.rates ?? []).map((rate) => ({ kind: 'tempo' as const, text: formatF(rate.f), frame: columnOf[frameOf(rate.at)] })),
+    ...(measure.marks ?? []).map((mark) => ({ kind: mark.kind, text: mark.text, frame: columnOf[frameOf(mark.at)] })),
+  ];
+  return { number: measure.number, index, plays: [index], resolution: measure.resolution, frames, unit: measure.unit, columnOf, deleted,
+    notes: placed, reach, marks };
 }
 
 /** Sizes (in px) for stacking a stream's columns. */
@@ -295,22 +312,27 @@ export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = 
 }
 
 /** A stream: a line of measures. */
-function stream(measures: MeasureLayout[]): StreamLayout {
-  return { measures, frames: measures.reduce((sum, measure) => sum + measure.frames, 0) };
+export function stream(measures: MeasureLayout[]): StreamLayout {
+  const x = [0];
+  for (const measure of measures) for (let c = 0; c < measure.frames; c++) x.push(x.at(-1)! + measure.unit);
+  return { measures, frames: measures.reduce((sum, measure) => sum + measure.frames, 0), x };
 }
 
-/** Packs measures into streams that fit `width` time frames; each stream wraps below the previous one. */
+/** A measure's display width in cells. */
+export const widthOf = (measure: MeasureLayout) => measure.frames * measure.unit;
+
+/** Packs measures into streams that fit `width` display cells; each stream wraps below the previous one. */
 export function layoutStreams(measures: MeasureLayout[], width: number): StreamLayout[] {
   const groups: MeasureLayout[][] = [];
-  let frames = 0;
+  let used = 0;
   for (const measure of measures) {
     const current = groups.at(-1);
-    if (!current || (current.length > 0 && frames + measure.frames > width)) {
+    if (!current || (current.length > 0 && used + widthOf(measure) > width + 1e-9)) {
       groups.push([measure]);
-      frames = measure.frames;
+      used = widthOf(measure);
     } else {
       current.push(measure);
-      frames += measure.frames;
+      used += widthOf(measure);
     }
   }
   return groups.map(stream);
@@ -330,10 +352,10 @@ const NAVIGATION = /^\s*(d\.\s*c\.|d\.\s*s\.|da capo|dal segno|fine\b|to coda|al
 /** Lays out one display item (a measure, or one hand of it, or a § measure). */
 function layoutItem(item: DisplayItem, hand?: 'left' | 'right'): MeasureLayout {
   if (item.kind === 'section') {
-    return { number: '§', index: item.index, plays: item.plays, section: sectionLabel(item.id), resolution: 1, frames: 1,
+    return { number: '§', index: item.index, plays: item.plays, section: sectionLabel(item.id), resolution: 1, frames: 1, unit: 1,
       columnOf: [0, 1], deleted: [], notes: [], reach: [-1], marks: [] };
   }
-  const layout = layoutMeasure(item.measure, item.index, hand, item.full, item.pickup);
+  const layout = layoutMeasure(item.measure, item.index, hand, item.pickup);
   layout.plays = item.plays;
   layout.offsets = item.offsets;
   layout.song = item.measure;
@@ -345,18 +367,18 @@ function layoutItem(item: DisplayItem, hand?: 'left' | 'right'): MeasureLayout {
     const has = (pattern: RegExp) => layout.marks.some((mark) => pattern.test(mark.text));
     const first = layout.columnOf[0];
     const last = layout.columnOf.at(-2)!;
-    if (jump.segno && !has(/𝄋|segno/i)) layout.marks.unshift({ start: 0, kind: 'words', text: '𝄋', frame: first });
-    if (jump.coda && !has(/𝄌|coda/i)) layout.marks.unshift({ start: 0, kind: 'words', text: '𝄌', frame: first });
-    if (jump.toCoda && !has(/coda/i)) layout.marks.push({ start: 0, kind: 'words', text: 'To Coda 𝄌', frame: last });
-    if (jump.fine && !has(/fine/i)) layout.marks.push({ start: 0, kind: 'words', text: 'Fine', frame: last });
-    if (jump.dacapo && !has(/d\.\s*c\.|da capo/i)) layout.marks.push({ start: 0, kind: 'words', text: 'D.C.', frame: last });
-    if (jump.dalsegno && !has(/d\.\s*s\.|dal segno/i)) layout.marks.push({ start: 0, kind: 'words', text: 'D.S.', frame: last });
+    if (jump.segno && !has(/𝄋|segno/i)) layout.marks.unshift({ kind: 'words', text: '𝄋', frame: first });
+    if (jump.coda && !has(/𝄌|coda/i)) layout.marks.unshift({ kind: 'words', text: '𝄌', frame: first });
+    if (jump.toCoda && !has(/coda/i)) layout.marks.push({ kind: 'words', text: 'To Coda 𝄌', frame: last });
+    if (jump.fine && !has(/fine/i)) layout.marks.push({ kind: 'words', text: 'Fine', frame: last });
+    if (jump.dacapo && !has(/d\.\s*c\.|da capo/i)) layout.marks.push({ kind: 'words', text: 'D.C.', frame: last });
+    if (jump.dalsegno && !has(/d\.\s*s\.|dal segno/i)) layout.marks.push({ kind: 'words', text: 'D.S.', frame: last });
   } else {
     layout.marks = layout.marks.filter((mark) => !(mark.kind === 'words' && NAVIGATION.test(mark.text)));
   }
   // Programmatic: "[" right above the section's first time frame, "]" above its last.
-  for (const id of item.opens) layout.marks.push({ start: 0, kind: 'section', text: `[§ ${sectionLabel(id)}`, frame: layout.columnOf[0] });
-  for (const id of item.closes) layout.marks.push({ start: 0, kind: 'section', text: ']', frame: layout.columnOf.at(-2)! });
+  for (const id of item.opens) layout.marks.push({ kind: 'section', text: `[§ ${sectionLabel(id)}`, frame: layout.columnOf[0] });
+  for (const id of item.closes) layout.marks.push({ kind: 'section', text: ']', frame: layout.columnOf.at(-2)! });
   return layout;
 }
 
@@ -381,17 +403,16 @@ export function layoutItems(items: DisplayItem[], width: number, separate: boole
 }
 
 /** Lays out a song's measures as written (no repeats), as systems; see layoutItems. */
-export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean, ticksPerQuarter?: number): SystemLayout[] {
-  const full = ticksPerQuarter ? fullLengths(measures, ticksPerQuarter) : measures.map((measure) => measure.duration);
+export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean): SystemLayout[] {
   return layoutItems(measures.map((measure, index): DisplayItem => ({ kind: 'measure', measure, source: index, index, plays: [index],
-    full: full[index], pickup: index === 0, traditional: false, opens: [], closes: [] })), width, separate);
+    pickup: index === 0, traditional: false, opens: [], closes: [] })), width, separate);
 }
 
 export type MarkText = { frame: number; parts: { kind: MeasureMark['kind']; text: string }[]; row: number };
 /** A traditional ending bracket ("1.", "2."…) over measures; `closed` drops a tick at its end (before a repeat). */
 export type Volta = { label: string; from: number; to: number; closed: boolean; row: number };
 export type Hairpin = { kind: 'crescendo' | 'diminuendo'; from: number; to: number; continued: boolean; open: boolean; row: number };
-/** Markings for one system, in stream frames: texts plus hairpins (which may continue across systems). */
+/** Markings for one system, in display cells from the stream's start (see StreamLayout.x): texts plus hairpins (which may continue across systems). */
 export type SystemMarks = { texts: MarkText[]; hairpins: Hairpin[]; voltas: Volta[]; rows: number };
 
 /** Frames a marking text covers: one monospace glyph is about one frame (half a min-box) wide. */
@@ -429,12 +450,13 @@ export function layoutMarks(systems: SystemLayout[]): SystemMarks[] {
       if (measure.ending) {
         const label = `${measure.ending.join(', ')}.`;
         const previous = voltas.at(-1);
-        if (previous && previous.label === label && previous.to === offset) previous.to = offset + measure.frames;
-        else voltas.push({ label, from: offset, to: offset + measure.frames, closed: false, row: 0 });
+        const [from, to] = [stream.x[offset], stream.x[offset + measure.frames]];
+        if (previous && previous.label === label && previous.to === from) previous.to = to;
+        else voltas.push({ label, from, to, closed: false, row: 0 });
         voltas.at(-1)!.closed = !!measure.repeat?.end;
       }
       for (const mark of measure.marks) {
-        const frame = offset + mark.frame;
+        const frame = stream.x[offset + mark.frame];
         if (mark.kind === 'section') {
           texts.push({ frame, parts: [{ kind: mark.kind, text: mark.text }], row: 0 });
         } else if (mark.kind !== 'wedge') {
@@ -442,7 +464,7 @@ export function layoutMarks(systems: SystemLayout[]): SystemMarks[] {
           if (previous && previous.frame === frame && previous.parts[0].kind !== 'section') previous.parts.push({ kind: mark.kind, text: mark.text });
           else texts.push({ frame, parts: [{ kind: mark.kind, text: mark.text }], row: 0 });
         } else if (mark.text === 'stop') {
-          if (open) hairpins.push({ kind: open.kind, from: open.from, to: frame + 1, continued: open.continued, open: false, row: 0 });
+          if (open) hairpins.push({ kind: open.kind, from: open.from, to: stream.x[offset + mark.frame + 1], continued: open.continued, open: false, row: 0 });
           open = undefined;
         } else {
           if (open) hairpins.push({ kind: open.kind, from: open.from, to: frame, continued: open.continued, open: false, row: 0 });
@@ -451,14 +473,15 @@ export function layoutMarks(systems: SystemLayout[]): SystemMarks[] {
       }
       offset += measure.frames;
     }
-    if (open) hairpins.push({ kind: open.kind, from: open.from, to: stream.frames, continued: open.continued, open: true, row: 0 });
+    const width = stream.x[stream.frames];
+    if (open) hairpins.push({ kind: open.kind, from: open.from, to: width, continued: open.continued, open: true, row: 0 });
     // Keep text inside the line: a marking near the right edge slides left to fit.
-    for (const text of texts) text.frame = Math.max(0, Math.min(text.frame, stream.frames - textFrames(text)));
+    for (const text of texts) text.frame = Math.max(0, Math.min(text.frame, width - textFrames(text)));
     return { texts, hairpins, voltas, rows: stackRows(texts, hairpins, voltas) };
   });
 }
 
-/** One pedal-down span on a line, in frames; `continued`/`open` when it crosses a line break. */
+/** One pedal-down span on a line, in display cells; `continued`/`open` when it crosses a line break. */
 export type PedalSpan = { from: number; to: number; changes: number[]; continued: boolean; open: boolean };
 
 /**
@@ -476,7 +499,7 @@ export function layoutPedals(systems: SystemLayout[], measures: SongMeasure[]): 
       const measure = layout.song ?? measures[layout.index];
       if (!measure || layout.section) { offset += layout.frames; continue; }
       for (const pedal of measure.pedals ?? []) {
-        const frame = offset + columnAt(layout, pedal.start);
+        const frame = stream.x[offset + columnAt(layout, pedal.at / measure.resolution)];
         if (pedal.type === 'start') {
           if (down) spans.push({ ...down, to: frame, open: false });
           down = { from: frame, changes: [], continued: false };
@@ -490,7 +513,7 @@ export function layoutPedals(systems: SystemLayout[], measures: SongMeasure[]): 
       }
       offset += layout.frames;
     }
-    if (down) spans.push({ ...down, to: stream.frames, open: true });
+    if (down) spans.push({ ...down, to: stream.x[stream.frames], open: true });
     return spans;
   });
 }

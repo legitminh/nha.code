@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { digitOf, layoutMeasure, layoutStreams, octaveOf, stackStream } from '../src/lib/sheet/layout.ts';
+import { digitOf, layoutMeasure, layoutStreams, octaveOf, stackStream, stream } from '../src/lib/sheet/layout.ts';
 import type { SongNote } from '../src/lib/sheet/types.ts';
 
 /** Stacks one measure as a stream with digit row 10, modifier room 5 and line gap 1. */
 function stacked(notes: SongNote[], duration = 4) {
-  const measure = layoutMeasure({ number: '1', duration, resolution: 1, notes });
-  const result = stackStream({ measures: [measure], frames: measure.frames }, { row: 10, mod: 5, gap: 1 });
+  const measure = layoutMeasure({ number: '1', resolution: duration, notes });
+  const result = stackStream(stream([measure]), { row: 10, mod: 5, gap: 1 });
   const top = (midi: number) => result.tops.get(measure.notes.find((n) => n.midi === midi)!)!;
   return { measure, result, top };
 }
@@ -21,9 +21,9 @@ test('notes become A-based hex digits and octaves', () => {
 });
 
 test('a measure is split into frames of its resolution, with holds and octave reach', () => {
-  const layout = layoutMeasure({ number: '1', duration: 8, resolution: 2, notes: [
-    { start: 0, duration: 4, midi: 21 },  // A0 held for two frames
-    { start: 4, duration: 2, midi: 33 },  // A1
+  const layout = layoutMeasure({ number: '1', resolution: 4, notes: [
+    { at: 0, len: 2, midi: 21 },  // A0 held for two cells
+    { at: 2, len: 1, midi: 33 },  // A1
   ] });
   assert.equal(layout.frames, 4);
   assert.deepEqual(layout.reach, [0, 0, 1, -1]);
@@ -32,27 +32,27 @@ test('a measure is split into frames of its resolution, with holds and octave re
 
 test('each column stacks on its own: octave lines and notes in pitch order from the origin line', () => {
   // 8 in octave 2, then 0 in octave 3: the 0 sits one octave line higher than the 8.
-  const apart = stacked([{ start: 0, duration: 1, midi: 21 + 24 + 8 }, { start: 1, duration: 1, midi: 21 + 36 }]);
+  const apart = stacked([{ at: 0, len: 1, midi: 21 + 24 + 8 }, { at: 1, len: 1, midi: 21 + 36 }]);
   assert.equal(apart.top(21 + 24 + 8), 3); // origin + lines 1, 2
   assert.equal(apart.top(21 + 36), 4);     // origin + lines 1, 2, 3
   assert.deepEqual(apart.result.lines.map((l) => [l.octave, l.from, l.to, l.y]), [[1, 0, 2, 1.5], [2, 0, 2, 2.5], [3, 1, 2, 3.5]]);
   // Held 8: the 0 moves above the 8's dash (and the line of octave 3 with it).
-  const held = stacked([{ start: 0, duration: 2, midi: 21 + 24 + 8 }, { start: 1, duration: 1, midi: 21 + 36 }]);
+  const held = stacked([{ at: 0, len: 2, midi: 21 + 24 + 8 }, { at: 1, len: 1, midi: 21 + 36 }]);
   assert.equal(held.top(21 + 24 + 8), 3);
   assert.equal(held.top(21 + 36), 3 + 10 + 1);
   // Held 8 and a 0 in the same octave: the whole 8 moves up so its dash clears the 0.
-  const same = stacked([{ start: 0, duration: 2, midi: 21 + 24 + 8 }, { start: 1, duration: 1, midi: 21 + 24 }]);
+  const same = stacked([{ at: 0, len: 2, midi: 21 + 24 + 8 }, { at: 1, len: 1, midi: 21 + 24 }]);
   assert.equal(same.top(21 + 24), 3);
   assert.equal(same.top(21 + 24 + 8), 13);
   // A note with modifiers takes extra room.
-  const marked = stacked([{ start: 0, duration: 1, midi: 21, art: ['staccato'] }, { start: 0, duration: 1, midi: 23 }]);
+  const marked = stacked([{ at: 0, len: 1, midi: 21, art: ['staccato'] }, { at: 0, len: 1, midi: 23 }]);
   assert.equal(marked.top(23), 1 + 15);
   assert.equal(marked.result.height, 1 + 15 + 10);
 });
 
 test('measures wrap into streams by width', () => {
-  const a = layoutMeasure({ number: '1', duration: 4, resolution: 1, notes: [{ start: 0, duration: 1, midi: 21 }] });
-  const b = layoutMeasure({ number: '2', duration: 4, resolution: 1, notes: [{ start: 0, duration: 1, midi: 60 }] });
+  const a = layoutMeasure({ number: '1', resolution: 4, notes: [{ at: 0, len: 1, midi: 21 }] });
+  const b = layoutMeasure({ number: '2', resolution: 4, notes: [{ at: 0, len: 1, midi: 60 }] });
   const streams = layoutStreams([a, b, a], 8);
   assert.deepEqual(streams.map((s) => s.measures.map((m) => m.number)), [['1', '2'], ['1']]);
   assert.equal(streams[0].frames, 8);
@@ -76,8 +76,8 @@ test('song search matches title or composer words, accents ignored, and requires
 test('separate hands split each measure by hand and keep both hands aligned', async () => {
   const { layoutSystems } = await import('../src/lib/sheet/layout.ts');
   const measures = [
-    { number: '1', duration: 4, resolution: 1, notes: [{ start: 0, duration: 1, midi: 69 }, { start: 0, duration: 2, midi: 45, hand: 'left' as const }] },
-    { number: '2', duration: 2, resolution: 1, notes: [{ start: 1, duration: 1, midi: 33, hand: 'left' as const }] },
+    { number: '1', resolution: 4, notes: [{ at: 0, len: 1, midi: 69 }, { at: 0, len: 2, midi: 45, hand: 'left' as const }] },
+    { number: '2', resolution: 2, notes: [{ at: 1, len: 1, midi: 33, hand: 'left' as const }] },
   ];
   const together = layoutSystems(measures, 100, false);
   assert.deepEqual(together.map((s) => s.hands.map((h) => h.hand)), [['both']]);
@@ -93,13 +93,13 @@ test('separate hands split each measure by hand and keep both hands aligned', as
 
 test('separate hands share grace and arpeggio columns; the other hand skips them with a cross', async () => {
   const { layoutSystems } = await import('../src/lib/sheet/layout.ts');
-  const measures = [{ number: '1', duration: 4, resolution: 1, notes: [
-    { start: 1, duration: 0, midi: 60, grace: true },
-    { start: 1, duration: 1, midi: 62 },
-    { start: 1, duration: 1, midi: 40, hand: 'left' as const },
-    { start: 3, duration: 1, midi: 38, hand: 'left' as const, art: ['arpeggio' as const] },
-    { start: 3, duration: 1, midi: 45, hand: 'left' as const, art: ['arpeggio' as const] },
-    { start: 3, duration: 1, midi: 64 },
+  const measures = [{ number: '1', resolution: 4, notes: [
+    { at: 1, len: 0, midi: 60, grace: true },
+    { at: 1, len: 1, midi: 62 },
+    { at: 1, len: 1, midi: 40, hand: 'left' as const },
+    { at: 3, len: 1, midi: 38, hand: 'left' as const, art: ['arpeggio' as const] },
+    { at: 3, len: 1, midi: 45, hand: 'left' as const, art: ['arpeggio' as const] },
+    { at: 3, len: 1, midi: 64 },
   ] }];
   const [left, right] = layoutSystems(measures, 100, true)[0].hands.map((h) => h.stream.measures[0]);
   // One grace column before frame 1 and one arpeggio column before frame 3, in both hands.
@@ -112,43 +112,46 @@ test('separate hands share grace and arpeggio columns; the other hand skips them
   assert.deepEqual(skips(left), [[1, 0, true]]);
   assert.deepEqual(skips(right), [[4, 0, true]]);
   // A skip is the lowest thing in its column, just past the origin line.
-  const stack = stackStream({ measures: [left], frames: left.frames }, { row: 10, mod: 5, gap: 1 });
+  const stack = stackStream(stream([left]), { row: 10, mod: 5, gap: 1 });
   assert.equal(stack.tops.get(left.notes.find((n) => n.skip)!), 1);
 });
 
 test('markings group by frame, overlapping ones move to new rows, and hairpins continue across systems', async () => {
   const { layoutMarks, layoutSystems } = await import('../src/lib/sheet/layout.ts');
   const measures = [
-    { number: '1', duration: 4, resolution: 1, notes: [], marks: [
-      { start: 0, kind: 'tempo' as const, text: 'bpm=90' }, { start: 0, kind: 'dynamic' as const, text: 'p' },
-      { start: 2, kind: 'wedge' as const, text: 'crescendo' }] },
-    { number: '2', duration: 4, resolution: 1, notes: [], marks: [{ start: 1, kind: 'wedge' as const, text: 'stop' }] },
+    { number: '1', resolution: 4, f: 0.5, notes: [], marks: [
+      { at: 0, kind: 'dynamic' as const, text: 'p' },
+      { at: 2, kind: 'wedge' as const, text: 'crescendo' }] },
+    { number: '2', resolution: 4, notes: [], marks: [{ at: 1, kind: 'wedge' as const, text: 'stop' }] },
   ];
   const [first, second] = layoutMarks(layoutSystems(measures, 4, false));
-  assert.deepEqual(first.texts, [{ frame: 0, parts: [{ kind: 'tempo', text: 'bpm=90' }, { kind: 'dynamic', text: 'p' }], row: 0 }]);
-  // "bpm=90 p" covers frames 0-8, so the hairpin starting at frame 2 drops to row 1.
+  // The measure frequency shows like a tempo marking, before the dynamic on the same cell.
+  assert.deepEqual(first.texts, [{ frame: 0, parts: [{ kind: 'tempo', text: 'f=0.5' }, { kind: 'dynamic', text: 'p' }], row: 0 }]);
+  // "f=0.5 p" covers cells 0-7, so the hairpin starting at cell 2 drops to row 1.
   assert.deepEqual(first.hairpins, [{ kind: 'crescendo', from: 2, to: 4, continued: false, open: true, row: 1 }]);
   assert.equal(first.rows, 2);
   assert.deepEqual(second.hairpins, [{ kind: 'crescendo', from: 0, to: 2, continued: true, open: false, row: 0 }]);
   assert.equal(second.rows, 1);
 });
 
-test('the playback timeline follows tempo changes and merges tied notes', async () => {
+test('the playback timeline follows the measure frequency and merges tied notes', async () => {
   const { Timeline } = await import('../src/lib/sheet/timeline.ts');
   const song = {
-    id: 's', title: 'S', composer: '', ticksPerQuarter: 1, source: { dataset: 'x', path: 'x' },
+    version: 2 as const, id: 's', title: 'S', composer: '',
     measures: [
-      { number: '1', duration: 4, resolution: 1, tempos: [{ start: 0, qpm: 60 }],
-        notes: [{ start: 0, duration: 2, midi: 60 }, { start: 2, duration: 2, midi: 62 }] },
-      { number: '2', duration: 4, resolution: 1, tempos: [{ start: 0, qpm: 120 }],
-        notes: [{ start: 0, duration: 2, midi: 62, tied: true }] },
+      { number: '1', resolution: 4, f: 0.25,
+        notes: [{ at: 0, len: 2, midi: 60 }, { at: 2, len: 2, midi: 62 }] },
+      { number: '2', resolution: 4, f: 0.5,
+        notes: [{ at: 0, len: 2, midi: 62, tied: true }] },
     ],
   };
   const timeline = new Timeline(song);
-  // 4 quarters at 60 qpm (4 s) then 4 quarters at 120 qpm (2 s).
+  // A measure at f=0.25 (4 s), then one at f=0.5 (2 s).
   assert.equal(timeline.duration, 6000);
-  assert.equal(timeline.timeAt({ measure: 1, tick: 0 }), 4000);
-  assert.deepEqual(timeline.positionAt(5000), { measure: 1, tick: 2 });
+  assert.equal(timeline.timeAt({ measure: 1, offset: 0 }), 4000);
+  const position = timeline.positionAt(5000);
+  assert.equal(position.measure, 1);
+  assert.ok(Math.abs(position.offset - .5) < 1e-6);
   // The tied D sounds once, from 2 s until 5 s.
   const d = timeline.events.filter((event) => event.midi === 62);
   assert.deepEqual(d.map((event) => [event.on, event.time]), [[true, 2000], [false, 5000]]);
@@ -157,33 +160,34 @@ test('the playback timeline follows tempo changes and merges tied notes', async 
 test('metronome clicks follow the meter: strong downbeats, weak beats, pickups and in-between clicks', async () => {
   const { Timeline } = await import('../src/lib/sheet/timeline.ts');
   const song = {
-    id: 's', title: 'S', composer: '', ticksPerQuarter: 2, source: { dataset: 'x', path: 'x' },
+    version: 2 as const, id: 's', title: 'S', composer: '',
     measures: [
-      { number: '0', duration: 2, resolution: 1, time: [3, 4] as [number, number], tempos: [{ start: 0, qpm: 60 }], notes: [] }, // pickup
-      { number: '1', duration: 6, resolution: 1, notes: [] },
-      { number: '2', duration: 6, resolution: 1, time: [6, 8] as [number, number], notes: [] }, // compound: 2 dotted-quarter beats
+      { number: '0', resolution: 6, cells: 2, time: [3, 4] as [number, number], f: 1 / 3, notes: [] }, // pickup: one beat of three
+      { number: '1', resolution: 6, notes: [] },
+      { number: '2', resolution: 6, time: [6, 8] as [number, number], notes: [] }, // compound: 2 dotted-quarter beats
     ],
   };
   const timeline = new Timeline(song);
-  const clicks = (between = 0) => timeline.clicks(between).map((click) => `${click.position.measure}:${click.position.tick}:${click.kind}`);
+  // Positions as sixths of a measure.
+  const clicks = (between = 0) => timeline.clicks(between).map((click) => `${click.position.measure}:${Math.round(click.position.offset * 6)}:${click.kind}`);
   assert.deepEqual(clicks(), ['0:0:weak', '1:0:strong', '1:2:weak', '1:4:weak', '2:0:strong', '2:3:weak']);
   assert.deepEqual(clicks(1).slice(0, 4), ['0:0:weak', '0:1:sub', '1:0:strong', '1:1:sub']);
-  // At 60 qpm with two ticks per quarter, the first full measure starts after the 2-tick pickup: 1 s.
+  // At f=1/3 a measure lasts 3 s, so the first full measure starts after the one-beat pickup: 1 s.
   assert.equal(timeline.clicks()[1].time, 1000);
 });
 
 test('playback velocity follows dynamics and hairpins; staccato, accents and arpeggios shape notes', async () => {
   const { Timeline, DYNAMIC_LEVELS } = await import('../src/lib/sheet/timeline.ts');
   const note = (start: number, midi: number, art?: ('staccato' | 'accent' | 'fermata' | 'arpeggio')[]) =>
-    ({ start, duration: 1, midi, ...(art ? { art } : {}) });
+    ({ at: start, len: 1, midi, ...(art ? { art } : {}) });
   const song = {
-    id: 's', title: 'S', composer: '', ticksPerQuarter: 1, source: { dataset: 'x', path: 'x' },
+    version: 2 as const, id: 's', title: 'S', composer: '',
     measures: [
-      { number: '1', duration: 4, resolution: 1, tempos: [{ start: 0, qpm: 60 }],
-        marks: [{ start: 0, kind: 'dynamic' as const, text: 'p' }, { start: 2, kind: 'wedge' as const, text: 'crescendo' }],
+      { number: '1', resolution: 4, f: 0.25,
+        marks: [{ at: 0, kind: 'dynamic' as const, text: 'p' }, { at: 2, kind: 'wedge' as const, text: 'crescendo' }],
         notes: [note(0, 60), note(1, 62, ['staccato']), note(2, 64), note(3, 65, ['accent'])] },
-      { number: '2', duration: 4, resolution: 1,
-        marks: [{ start: 0, kind: 'wedge' as const, text: 'stop' }, { start: 0, kind: 'dynamic' as const, text: 'f' }],
+      { number: '2', resolution: 4,
+        marks: [{ at: 0, kind: 'wedge' as const, text: 'stop' }, { at: 0, kind: 'dynamic' as const, text: 'f' }],
         notes: [note(0, 60, ['arpeggio']), note(0, 64, ['arpeggio']), note(0, 67, ['arpeggio'])] },
     ],
   };
@@ -191,7 +195,7 @@ test('playback velocity follows dynamics and hairpins; staccato, accents and arp
   const on = (id: string) => timeline.events.find((event) => event.on && event.id === id)!;
   const off = (id: string) => timeline.events.find((event) => !event.on && event.id === id)!;
   assert.equal(on('0:0').velocity, DYNAMIC_LEVELS.p);
-  // The crescendo from tick 2 ramps from p to the f that follows it.
+  // The crescendo from cell 2 ramps from p to the f that follows it.
   assert.ok(on('0:2').velocity === DYNAMIC_LEVELS.p);
   assert.ok(on('0:3').velocity > DYNAMIC_LEVELS.p + .15 - 1e-9); // halfway up the ramp, plus the accent
   assert.equal(on('1:0').velocity, DYNAMIC_LEVELS.f);
@@ -202,12 +206,12 @@ test('playback velocity follows dynamics and hairpins; staccato, accents and arp
 });
 
 test('grace notes and rolled chords get their own columns; no skips when the stream is whole', () => {
-  const layout = layoutMeasure({ number: '1', duration: 4, resolution: 1, notes: [
-    { start: 1, duration: 0, midi: 60, grace: true },
-    { start: 1, duration: 0, midi: 62, grace: true },
-    { start: 1, duration: 1, midi: 64, art: ['staccato'] },
-    { start: 3, duration: 1, midi: 60, art: ['arpeggio'] },
-    { start: 3, duration: 1, midi: 64, art: ['arpeggio'] },
+  const layout = layoutMeasure({ number: '1', resolution: 4, notes: [
+    { at: 1, len: 0, midi: 60, grace: true },
+    { at: 1, len: 0, midi: 62, grace: true },
+    { at: 1, len: 1, midi: 64, art: ['staccato'] },
+    { at: 3, len: 1, midi: 60, art: ['arpeggio'] },
+    { at: 3, len: 1, midi: 64, art: ['arpeggio'] },
   ] });
   // Frames 0..3; two grace columns before frame 1 and one arpeggio column before frame 3.
   assert.deepEqual(layout.columnOf, [0, 3, 4, 6, 7]);
@@ -221,12 +225,12 @@ test('grace notes and rolled chords get their own columns; no skips when the str
 test('playback plays grace notes just before the beat, trills alternate, and fermatas pause', async () => {
   const { Timeline } = await import('../src/lib/sheet/timeline.ts');
   const song = {
-    id: 's', title: 'S', composer: '', ticksPerQuarter: 1, source: { dataset: 'x', path: 'x' },
-    measures: [{ number: '1', duration: 4, resolution: 1, tempos: [{ start: 0, qpm: 60 }], notes: [
-      { start: 1, duration: 0, midi: 59, grace: true },
-      { start: 1, duration: 1, midi: 60, art: ['trill' as const] },
-      { start: 2, duration: 1, midi: 64, art: ['fermata' as const] },
-      { start: 3, duration: 1, midi: 67 },
+    version: 2 as const, id: 's', title: 'S', composer: '',
+    measures: [{ number: '1', resolution: 4, f: 0.25, notes: [
+      { at: 1, len: 0, midi: 59, grace: true },
+      { at: 1, len: 1, midi: 60, art: ['trill' as const] },
+      { at: 2, len: 1, midi: 64, art: ['fermata' as const] },
+      { at: 3, len: 1, midi: 67 },
     ] }],
   };
   const timeline = new Timeline(song);
@@ -240,44 +244,41 @@ test('playback plays grace notes just before the beat, trills alternate, and fer
   assert.equal(last.time, 3600);
   assert.equal(timeline.duration, 4600);
   // During the pause the cursor stays on the fermata note.
-  assert.equal(Math.floor(timeline.positionAt(3300).tick), 2);
+  assert.equal(Math.floor(timeline.positionAt(3300).offset * 4), 2);
 });
 
 test('short measures keep their full width: deleted time frames before a pickup, after any other', async () => {
-  const { layoutSystems, fullLengths } = await import('../src/lib/sheet/layout.ts');
+  const { layoutSystems } = await import('../src/lib/sheet/layout.ts');
   const measures = [
-    { number: '0', duration: 2, resolution: 1, time: [3, 8] as [number, number], notes: [{ start: 0, duration: 1, midi: 76 }, { start: 1, duration: 1, midi: 75 }] },
-    { number: '1', duration: 3, resolution: 1, notes: [{ start: 0, duration: 3, midi: 69 }] },
-    { number: '2', duration: 2, resolution: 1, notes: [{ start: 0, duration: 2, midi: 69 }] },
+    { number: '0', resolution: 3, cells: 2, notes: [{ at: 0, len: 1, midi: 76 }, { at: 1, len: 1, midi: 75 }] },
+    { number: '1', resolution: 3, notes: [{ at: 0, len: 3, midi: 69 }] },
+    { number: '2', resolution: 3, cells: 2, notes: [{ at: 0, len: 2, midi: 69 }] },
   ];
-  assert.deepEqual(fullLengths(measures, 2), [3, 3, 3]);
-  const [pickup, whole, short] = layoutSystems(measures, 100, true, 2)[0].hands[1].stream.measures;
+  const [pickup, whole, short] = layoutSystems(measures, 100, true)[0].hands[1].stream.measures;
   assert.deepEqual([pickup.frames, pickup.deleted, pickup.columnOf], [3, [0], [1, 2, 3]]);
   assert.deepEqual(pickup.notes.map((n) => n.frame), [1, 2]);
   assert.deepEqual([whole.frames, whole.deleted], [3, []]);
   assert.deepEqual([short.frames, short.deleted, short.notes[0].frames], [3, [2], 2]);
-  // Without the ticks per quarter (no time signatures), nothing is deleted.
-  assert.deepEqual(layoutSystems(measures, 100, false)[0].hands[0].stream.measures.map((m) => m.frames), [2, 3, 2]);
 });
 
 test('Für Elise: the pickup and the first ending are short, and the ending starts on a strong beat', async () => {
   const { Timeline } = await import('../src/lib/sheet/timeline.ts');
   const { readFileSync } = await import('node:fs');
   const song = JSON.parse(readFileSync(new URL('../src/songs/fur-elise.json', import.meta.url), 'utf8'));
-  assert.equal(song.measures[0].duration, 12);
-  assert.equal(song.measures[8].duration, 24);
-  assert.equal(song.measures[8].notes.find((n: { midi: number }) => n.midi === 69).duration, 24); // A held two eighths, not three
+  assert.deepEqual([song.measures[0].cells, song.measures[0].resolution], [2, 6]);
+  assert.deepEqual([song.measures[8].cells, song.measures[8].resolution], [4, 6]);
+  assert.equal(song.measures[8].notes.find((n: { midi: number }) => n.midi === 69).len, 4); // A held two eighths, not three
   const clicks = new Timeline(song).clicks();
   assert.equal(clicks.find((c) => c.position.measure === 0)!.kind, 'weak');
   assert.deepEqual(clicks.filter((c) => c.position.measure === 8).map((c) => c.kind), ['strong', 'weak']);
 });
 
 test('simplify octave line turns four lines in a row into a diamond, then two into a V', () => {
-  const notes = [{ start: 0, duration: 1, midi: 21 + 60 }, { start: 1, duration: 1, midi: 21 + 12 }, { start: 1, duration: 1, midi: 21 + 84 }];
+  const notes = [{ at: 0, len: 1, midi: 21 + 60 }, { at: 1, len: 1, midi: 21 + 12 }, { at: 1, len: 1, midi: 21 + 84 }];
   // Off by default: no glyphs, every line drawn.
   assert.deepEqual(stacked(notes).result.glyphs, []);
   const { measure } = stacked(notes);
-  const result = stackStream({ measures: [measure], frames: measure.frames }, { row: 10, mod: 5, gap: 1 }, true);
+  const result = stackStream(stream([measure]), { row: 10, mod: 5, gap: 1 }, true);
   // Column 0: a note in octave 5 (lines 1–5 together): a diamond for 1–4, line 5 stays.
   // Column 1: a note in octave 1 sits after line 1, so line 1 stays; lines 2–7 make a diamond (2–5) and a V (6–7).
   assert.deepEqual(result.glyphs.map((g) => [g.column, g.shape, g.octaves.join('')]),

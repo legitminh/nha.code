@@ -28,6 +28,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import measure_format
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'data' / 'pdmx'
 DB = DATA / 'pdmx.sqlite'
@@ -610,8 +612,10 @@ def write_song(song_id, title, composer, tags, tpq, measures, source, tempo_scal
     shorten_repeat_endings(out_measures, tpq)
     song = {'id': song_id, 'title': title, 'composer': composer or '', 'tags': tags, 'ticksPerQuarter': tpq,
             'source': source, 'measures': out_measures}
+    # Songs are stored measure-centric: cells of each measure's resolution, speed as measures per second.
+    song = measure_format.to_measure_song(song)
     SONGS.mkdir(parents=True, exist_ok=True)
-    (SONGS / f'{song_id}.json').write_text(json.dumps(song, ensure_ascii=False, separators=(',', ':')) + '\n')
+    (SONGS / f'{song_id}.json').write_text(measure_format.dumps(song))
     index_path = SONGS / 'index.json'
     index = json.loads(index_path.read_text()) if index_path.exists() else []
     index = [entry for entry in index if entry['id'] != song_id] + [{'id': song_id, 'title': song['title'], 'composer': song['composer'], 'tags': tags}]

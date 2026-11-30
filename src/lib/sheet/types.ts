@@ -1,37 +1,53 @@
-/** A note segment inside one measure. Times are in the song's ticks. */
+/**
+ * The measure-centric song format (version 2). The measure is the fundamental unit:
+ * each measure is split into `resolution` cells, and positions and lengths count cells.
+ * Speed is `f`, the measure frequency in measures per second (no beats per minute).
+ * See scripts/measure_format.py for the converter from the older tick-based form.
+ */
+
+export type Hand = 'right' | 'left';
+
+/** A note segment inside one measure. */
 export type SongNote = {
-  /** Offset from the start of the measure. */
-  start: number;
-  duration: number;
+  /** First cell, counted in the note's level's resolution (the measure's by default). */
+  at: number;
+  /** Cells it lasts (0 for a grace note). */
+  len: number;
   midi: number;
   /** True when this segment continues a note tied over from the previous measure. */
   tied?: boolean;
   /** Which hand plays it; omitted means the right hand. */
   hand?: 'left';
-  /** A grace note: no written duration, played quickly just before the note it leads into. */
+  /** A grace note: no written length, played quickly just before the note it leads into. */
   grace?: boolean;
   /** Articulations from the score. */
   art?: Articulation[];
+  /** The editor's line (vertical level) in its hand's stream; 0 when omitted. */
+  level?: number;
 };
 
 export type Articulation = 'staccato' | 'tenuto' | 'accent' | 'trill' | 'fermata' | 'arpeggio';
 
-/** A score marking: time signature, tempo, dynamic, hairpin (crescendo/diminuendo/stop) or a short direction. */
-export type SongMark = { start: number; kind: 'time' | 'tempo' | 'dynamic' | 'wedge' | 'words'; text: string };
+/** A score marking at a cell (possibly between cells): dynamic, hairpin (crescendo/diminuendo/stop) or a short direction. */
+export type SongMark = { at: number; kind: 'dynamic' | 'wedge' | 'words'; text: string };
 
 export type SongMeasure = {
   number: string;
-  /** Length of the measure in ticks. */
-  duration: number;
-  /** Smallest note or rest unit in the measure, in ticks. */
+  /** Cells in a full measure. */
   resolution: number;
+  /** Cells this measure has, when it is shorter than a full one (a pickup or a cut ending). */
+  cells?: number;
+  /** Measure frequency (measures per second) from the start of this measure; later measures keep it. */
+  f?: number;
+  /** Changes of f inside the measure. */
+  rates?: { at: number; f: number }[];
+  /** Per-hand resolution of each editor line (level); 0 or missing uses the measure's. */
+  levels?: Partial<Record<Hand, number[]>>;
   notes: SongNote[];
   marks?: SongMark[];
-  /** Playback tempo changes in quarter notes per minute. */
-  tempos?: { start: number; qpm: number }[];
   /** Sustain pedal marks: start (down), stop (up), change (up and straight back down). */
-  pedals?: { start: number; type: 'start' | 'stop' | 'change' }[];
-  /** Time signature [beats, beat type] where it is set; later measures keep it. */
+  pedals?: { at: number; type: 'start' | 'stop' | 'change' }[];
+  /** Time signature [beats, beat type] where it is set; later measures keep it. Only groups metronome clicks. */
   time?: [number, number];
   /** Repeat barlines: `start` at the measure's left edge, `end` (play count) at its right edge. */
   repeat?: { start?: boolean; end?: number };
@@ -52,10 +68,63 @@ export type SongMeasure = {
 
 /** The simplified, staff-free form of a score: which key is pressed when. */
 export type Song = {
+  version: 2;
   id: string;
   title: string;
   composer: string;
-  ticksPerQuarter: number;
-  source: { dataset: string; path: string; url?: string; license?: string };
+  tags?: string[];
+  source?: { dataset: string; path: string; url?: string; license?: string };
   measures: SongMeasure[];
 };
+
+/** A new project's speed: half a measure per second. */
+export const DEFAULT_F = 0.5;
+
+/** Cells a measure has (a full one has `resolution`). */
+export const cellsOf = (measure: SongMeasure) => measure.cells ?? measure.resolution;
+/** How much of a full measure this measure lasts (1 for a full one). */
+export const lengthOf = (measure: SongMeasure) => cellsOf(measure) / measure.resolution;
+/** The resolution a note is counted in: its level's, else the measure's. */
+export const noteResolution = (measure: SongMeasure, note: SongNote) =>
+  measure.levels?.[note.hand ?? 'right']?.[note.level ?? 0] || measure.resolution;
+
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+export const lcm = (a: number, b: number) => (a / gcd(a, b)) * b;
+
+/** f written for display: up to three decimals, e.g. f=0.417. */
+export const formatF = (f: number) => `f=${Number(f.toFixed(3))}`;
+
+/**
+ * A measure on one common grid: every note counted in cells of the least common multiple of
+ * the measure's and its levels' resolutions, so timing and stacking can compare notes of
+ * different lines. `unit` is how wide one grid cell is drawn, in display cells: the measure is
+ * as wide as its finest line, so a triplet line beside a quintuplet line does not widen it to 15.
+ * Each note keeps `step`, the grid cells per cell of its own line, so it draws one dash per own cell.
+ */
+export type GridMeasure = Omit<SongMeasure, 'levels' | 'notes'> & {
+  notes: (SongNote & { step: number })[];
+  unit: number;
+};
+
+export function onGrid(measure: SongMeasure): GridMeasure {
+  const used = new Set<number>([measure.resolution]);
+  for (const note of measure.notes) used.add(noteResolution(measure, note));
+  const grid = [...used].reduce(lcm, 1);
+  const finest = Math.max(...used);
+  const k = grid / measure.resolution;
+  const scale = <T extends { at: number }>(items: T[] | undefined) => items?.map((item) => ({ ...item, at: item.at * k }));
+  const { levels: _levels, ...rest } = measure;
+  return {
+    ...rest,
+    resolution: grid,
+    ...(measure.cells !== undefined ? { cells: measure.cells * k } : {}),
+    notes: measure.notes.map((note) => {
+      const step = grid / noteResolution(measure, note);
+      return { ...note, at: note.at * step, len: note.len * step, step };
+    }),
+    ...(measure.marks ? { marks: scale(measure.marks) } : {}),
+    ...(measure.pedals ? { pedals: scale(measure.pedals) } : {}),
+    ...(measure.rates ? { rates: scale(measure.rates) } : {}),
+    unit: finest / grid,
+  };
+}
