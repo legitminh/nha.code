@@ -54,7 +54,7 @@ jobs:
 
       - name: Build for GitHub Pages
         env:
-          BASE_PATH: /nhacode/
+          BASE_PATH: /nha.code/
         run: npm run build
 
       - name: Configure Pages
