@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { InputFrame, NumberBox, StaticButton, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
   import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout } from '../sheet/layout';
   import type { LineWidths } from '../sheet/lines';
   import { formatF } from '../sheet/types';
@@ -294,13 +294,11 @@
       {#if !focused}
         <span class="editor-hint">click or press i in the editor to write</span>
       {:else if status.mode === 'insert'}
-        <!-- Insert mode: every key that writes is a button. -->
-        <div class="editor-group" aria-label="Notes">
+        <!-- Insert mode: the note keys 0–b are typed straight into the sheet, so they have no
+             toolbar buttons; their bindings stay (hidden), with the other tools shown as buttons. -->
+        <div class="editor-typed" hidden>
           {#each DIGITS as d}
-            {@const key = d.toString(16)}
-            <span class="editor-key" style:--octave-color={octaveLineColor(status.pending ? d : status.octave)}>
-              <StaticButton keys={key} on_close={() => write(d)}><span class="visually-hidden">{status.pending ? 'octave' : 'note'} </span></StaticButton>
-            </span>
+            <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
           {/each}
         </div>
         <div class="editor-group">
@@ -491,7 +489,6 @@
   .editor-mode { font-weight: bold; min-width: 6ch; }
   .editor-mode[data-mode='normal'] { color: var(--tertiary); }
   .editor-hint { color: var(--tertiary); }
-  .editor-key { color: var(--octave-color); }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
   .editor-scroll { flex: 1; min-height: 0; overflow: auto; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }

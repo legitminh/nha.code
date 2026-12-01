@@ -228,7 +228,8 @@ by 0.65 to ♩=65.
 
 **editor** (W) opens a fully keyboard-driven editor of nha.code notation. It draws like the
 sheet would export (it follows **Sheet pane → Order**, line widths and **Simplify octave
-line**), and every key it answers is a Keyflow button in its toolbar. The editor takes the
+line**), and every tool is a Keyflow button in its toolbar; the note keys 0–b, typed straight into
+the sheet, have no buttons. The editor takes the
 keyboard in its own Keyflow input frame, so app shortcuts (S, K, …) wait until you leave it;
 click the editor (or open it) to come back. A new project is one measure of resolution 4 at
 `f=0.5`, with the cursor at its start, in **insert** mode. The project is saved in the browser.
