@@ -661,3 +661,42 @@ test('export panel downloads an A4 PDF with whole stream lines per page', async 
   expect(pdf.match(/\/Type \/Page\b/g)?.length).toBe(pages);
   expect(pdf).toMatch(/\/MediaBox \[0 0 595\.2799\d* 841\.889\d*\]/);
 });
+
+test('hold symbol and persistent octave lines are sheet pane settings, remembered', async ({ page }) => {
+  await toggleView(page, 'sheet');
+  await expect(page.locator('.sheet-stream .sheet-note').first()).toBeVisible();
+  expect(await page.locator('.sheet-stream line.hold').count()).toBeGreaterThan(0);
+  // Persistent octave lines: every octave line runs straight along its whole stream.
+  const straight = () => page.locator('.sheet-stream').first().evaluate((svg) => {
+    const byOctave = new Map<string, Set<string>>();
+    for (const line of svg.querySelectorAll('.octave-line')) {
+      const key = line.getAttribute('data-octave')!;
+      if (!byOctave.has(key)) byOctave.set(key, new Set());
+      byOctave.get(key)!.add(line.getAttribute('y1')!);
+    }
+    return [...byOctave.values()].every((ys) => ys.size === 1);
+  });
+  await paneMenu(page, 'Sheet');
+  await page.getByRole('button', { name: /simplify octave line: on/ }).click();
+  await page.getByRole('button', { name: /persistent octave lines: off/ }).click();
+  await expect(page.getByRole('button', { name: /persistent octave lines: on/ })).toBeVisible();
+  // Hold symbol is a choice page: dash, dot or faded digit.
+  await page.getByRole('button', { name: /hold symbol: dash/ }).click();
+  await page.getByRole('region', { name: /hold symbol/ }).getByRole('button', { name: /dot/ }).click();
+  await expect(page.getByRole('button', { name: /hold symbol: dot/ })).toBeVisible();
+  await closeSettings(page);
+  expect(await straight()).toBe(true);
+  await expect(page.locator('.sheet-stream line.hold')).toHaveCount(0);
+  expect(await page.locator('.sheet-stream .hold-dot').count()).toBeGreaterThan(0);
+  await page.reload();
+  await expect(page.locator('.sheet-stream .sheet-note').first()).toBeVisible();
+  expect(await page.locator('.sheet-stream .hold-dot').count()).toBeGreaterThan(0);
+  expect(await straight()).toBe(true);
+  await paneMenu(page, 'Sheet');
+  await page.getByRole('button', { name: /hold symbol: dot/ }).click();
+  await page.getByRole('button', { name: /faded digit/ }).click();
+  await closeSettings(page);
+  const faded = page.locator('.sheet-stream .hold-digit').first();
+  await expect(faded).toBeAttached();
+  expect(Number(await faded.evaluate((text) => getComputedStyle(text).fillOpacity))).toBeCloseTo(.5);
+});

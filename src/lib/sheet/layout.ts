@@ -240,7 +240,8 @@ export type StackedStream = {
  * covers. Octave lines sit right below the first thing of their octave in a column, so
  * they step between columns. Skips are the lowest thing in their column.
  */
-export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = false): StackedStream {
+export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = false, persistent = false): StackedStream {
+  if (persistent) return stackPersistent(stream, sizes, simplify);
   const { row, mod, gap } = sizes;
   const top = Array.from({ length: stream.frames }, () => gap);
   const count = Array.from({ length: stream.frames }, () => 0);
@@ -270,11 +271,70 @@ export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = 
       level = Math.max(level, top[c]);
     }
     // A skip has no digit: only its cross, right past the origin line.
-    const height = note.skip ? mod : row + (hasModifier(note) ? mod : 0);
+    const height = slotHeight(note, sizes);
     tops.set(note, level);
     heights.set(note, height);
     for (let c = from; c < to; c++) top[c] = level + height;
   }
+  return finish(stream, starts, lineY, occupied, tops, heights, Math.max(gap, ...top), simplify);
+}
+
+/** A note's slot height: its digit plus room for modifiers; a skip only its cross. */
+const slotHeight = (note: SheetNote, { row, mod }: StackSizes) => (note.skip ? mod : row + (hasModifier(note) ? mod : 0));
+
+/**
+ * Persistent octave lines: every octave up to the stream's highest has its own band at one
+ * height along the whole stream, as tall as its tallest column, with its line straight across.
+ * Notes of different octaves are not compacted into each other's room. Inside a band, notes
+ * stack by pitch as usual.
+ */
+function stackPersistent(stream: StreamLayout, sizes: StackSizes, simplify: boolean): StackedStream {
+  const { gap } = sizes;
+  const starts: number[] = [];
+  const items: { note: SheetNote; from: number }[] = [];
+  let offset = 0;
+  for (const measure of stream.measures) {
+    starts.push(offset);
+    for (const note of measure.notes) items.push({ note, from: offset + note.frame });
+    offset += measure.frames;
+  }
+  items.sort((a, b) => a.note.midi - b.note.midi || a.from - b.from);
+  const highest = Math.max(0, ...items.map((item) => item.note.octave));
+  // Stack each octave's notes from the bottom of its own band.
+  const local = Array.from({ length: highest + 1 }, () => Array.from({ length: stream.frames }, () => 0));
+  const within = new Map<SheetNote, number>();
+  const heights = new Map<SheetNote, number>();
+  for (const { note, from } of items) {
+    const band = local[note.octave];
+    let level = 0;
+    for (let c = from; c < from + note.frames; c++) level = Math.max(level, band[c]);
+    const height = slotHeight(note, sizes);
+    within.set(note, level);
+    heights.set(note, height);
+    for (let c = from; c < from + note.frames; c++) band[c] = level + height;
+  }
+  // Bands from the origin out, each octave's line just before its band.
+  const bandStart: number[] = [];
+  const lineY: number[][] = [];
+  let y = gap;
+  for (let octave = 0; octave <= highest; octave++) {
+    if (octave > 0) {
+      lineY[octave] = Array.from({ length: stream.frames + 1 }, () => y + gap / 2);
+      y += gap;
+    }
+    bandStart[octave] = y;
+    y += Math.max(0, ...local[octave]);
+  }
+  const tops = new Map([...within].map(([note, level]) => [note, bandStart[note.octave] + level]));
+  // Simplify treats a band as empty only when the whole stream has nothing in that octave.
+  const used = new Set(items.map((item) => item.note.octave));
+  const occupied = Array.from({ length: stream.frames }, () => used);
+  return finish(stream, starts, lineY, occupied, tops, heights, y, simplify);
+}
+
+/** Octave lines (merged into runs, or simplified into glyphs) and the stream's result. */
+function finish(stream: StreamLayout, starts: number[], lineY: number[][], occupied: Set<number>[],
+  tops: Map<SheetNote, number>, heights: Map<SheetNote, number>, height: number, simplify: boolean): StackedStream {
   // Simplify octave line: in each column, every run of lines past the origin with nothing
   // between them becomes diamonds (four lines each) and then V's (two lines each), lowest first.
   const glyphs: OctaveGlyph[] = [];
@@ -311,7 +371,7 @@ export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = 
       else run = { octave, from: c, to: c + 1, y };
     }
   });
-  return { tops, heights, lines, glyphs, height: Math.max(gap, ...top) };
+  return { tops, heights, lines, glyphs, height };
 }
 
 /** A stream: a line of measures. */

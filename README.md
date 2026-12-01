@@ -206,6 +206,14 @@ The sheet has no stave; it only shows which key is pressed when:
   between them, become a diamond whose sides take their colors (green, blue, yellow,
   cyan: top left, top right, bottom left, bottom right). Then every two remaining lines
   in a row become a V, the first line's color on the left. A single line stays a line.
+- **sheet pane → persistent octave lines** (off by default) keeps the octaves apart for
+  readability: each octave, up to the highest in a stream line, gets its own band at one height
+  along the whole line, as tall as its tallest column, and its octave line runs straight across.
+  Off, every column stacks its notes as tightly as it can, so lines step between columns. With
+  simplify on, only octaves with no notes anywhere in the line become diamonds and V's.
+- **sheet pane → hold symbol** picks how a held cell is drawn: a **dash** (default), a **dot**
+  in the middle of the cell, or the note's **faded digit** (its digit and colour at half
+  opacity). It applies to the sheet, the editor and the PDF export.
 - **Sheet pane → Order: Inverted** flips each stream vertically: octave 0 and its
   thick line go to the bottom, higher octaves sit above, and in a mega stream the
   left hand and the thick bar go to the bottom.

@@ -6,6 +6,7 @@
   import Settings from './lib/Settings.svelte';
   import ViewToggle from './lib/ViewToggle.svelte';
   import Sheet from './lib/sheet/Sheet.svelte';
+  import { HOLD_SYMBOLS, type HoldSymbol } from './lib/sheet/Hold.svelte';
   import EditorPane from './lib/editor/EditorPane.svelte';
   import SongMenu from './lib/sheet/SongMenu.svelte';
   import PlayButton from './lib/sheet/PlayButton.svelte';
@@ -80,6 +81,8 @@
   let keyBorder = $state(loadKeyBorder());
   let separateHands = $state(readPref('sheet:separate-hands', false, isBoolean));
   let simplifyOctaveLine = $state(readPref('sheet:simplify-octave-line', true, isBoolean));
+  let persistentLines = $state(readPref('sheet:persistent-octave-lines', false, isBoolean));
+  let holdSymbol = $state<HoldSymbol>(readPref('sheet:hold-symbol', 'dash', (value): value is HoldSymbol => HOLD_SYMBOLS.includes(value as HoldSymbol)));
   let repeatMode = $state(readPref('sheet:repetition', 'expand', (value): value is RepeatMode => REPEAT_MODES.includes(value as RepeatMode)));
   let inverted = $state(readPref('sheet:inverted', false, isBoolean));
   let articulations = $state(readPref('sheet:articulations', true, isBoolean));
@@ -298,6 +301,16 @@
     writePref('sheet:inverted', value);
   }
 
+  function setPersistentLines(value: boolean) {
+    persistentLines = value;
+    writePref('sheet:persistent-octave-lines', value);
+  }
+
+  function setHoldSymbol(value: HoldSymbol) {
+    holdSymbol = value;
+    writePref('sheet:hold-symbol', value);
+  }
+
   function setSimplifyOctaveLine(value: boolean) {
     simplifyOctaveLine = value;
     writePref('sheet:simplify-octave-line', value);
@@ -346,7 +359,8 @@
           {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
           {inverted} oninverted={setInverted} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
           {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
-          {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument} />
+          {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument}
+          {holdSymbol} onholdsymbol={setHoldSymbol} {persistentLines} onpersistentlines={setPersistentLines} />
         <!-- views: which panes are shown (any number of them). -->
         <SubKeyframe label="views" enterTrigger="v" disabled={settingsOpen} class="toolbar-menu views-menu">
           {#snippet children()}
@@ -397,7 +411,7 @@
       {#if showEditor}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="editor-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('editor'); }}>
-          <EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} disabled={settingsOpen}
+          <EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
           toolsTarget={editorTools} onactivate={() => enter('editor')} onleave={editorLeft}
           instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
           onpreview={previewNote} /></div>
@@ -405,7 +419,7 @@
       {#if showSheet}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="sheet-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('sheet'); }}
-          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {inverted} {articulations} {modifierPosition} {pedalPosition}
+          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} {articulations} {modifierPosition} {pedalPosition}
           follow={autoscroll && player.playing ? player.position : undefined}
           playhead={pointer ? player.position : undefined} onseek={pointer ? (measure) => player.seek(measure) : undefined}
           {picking} onpick={pickStart} oncancelpick={() => { picking = false; }}

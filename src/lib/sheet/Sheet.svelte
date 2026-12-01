@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hold, { type HoldSymbol } from './Hold.svelte';
   import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
   import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout } from './layout';
@@ -10,13 +11,17 @@
 
   import type { Position } from './timeline';
 
-  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, inverted = false, articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
+  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
     onseek, onsong }: {
     songId: string; lineWidths: LineWidths; separateHands?: boolean; inverted?: boolean;
     /** How repeated sections are shown; playback always follows them. */
     repeatMode?: RepeatMode;
     /** Simplify octave line: in each column, four lines in a row past the origin become a diamond, then two become a V. */
     simplifyOctaveLine?: boolean;
+    /** Persistent octave lines: each octave keeps its band and line along the whole stream. */
+    persistentLines?: boolean;
+    /** How held cells are drawn. */
+    holdSymbol?: HoldSymbol;
     /** Show staccato, accent and fermata above notes and arpeggios left of chords. */
     articulations?: boolean;
     /** Where note modifiers (staccato, accent, trill, grace cross…) go relative to the digit, whatever the order. */
@@ -93,7 +98,7 @@
   // A note with modifiers gets an extra half row for them, above or below the digit.
   const MOD = $derived(ROW / 2);
   /** Each column stacks outward from the origin line on its own (see stackStream). */
-  const stack = (stream: StreamLayout) => stackStream(stream, { row: ROW, mod: articulations ? MOD : 0, gap: GAP }, simplifyOctaveLine);
+  const stack = (stream: StreamLayout) => stackStream(stream, { row: ROW, mod: articulations ? MOD : 0, gap: GAP }, simplifyOctaveLine, persistentLines);
 
   /** Where a note's digit and its modifiers sit, after any inversion. */
   function place(stacked: StackedStream, note: SheetNote, height: number) {
@@ -352,7 +357,7 @@
                   {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
                     {@const x0 = (note.frame + ((note.tied ? 0 : 1) + i) * note.step) * U}
                     {@const w = note.step * U}
-                    <line class="hold" style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
+                    <Hold symbol={holdSymbol} {x0} {w} {y} cell={CELL} color={octaveLineColor(note.octave)} digit={note.digit} />
                   {/each}
                 {/each}
               </g>
@@ -415,7 +420,6 @@
   .hairpin { stroke: currentColor; stroke-width: 1.5; }
   .octave-zero, .octave-line { stroke: currentColor; }
   .barline { stroke: var(--tertiary); stroke-width: 1; }
-  .hold { stroke: currentColor; stroke-width: 1.5; }
   .measure-hit { fill: transparent; }
   .sheet-measure.seekable { cursor: pointer; }
   .sheet-measure.seekable:hover .measure-hit { fill: var(--tertiary); fill-opacity: .08; }

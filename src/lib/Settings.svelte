@@ -6,10 +6,11 @@
   import { KEY_BORDER_MAX, LINE_MAX, LINE_MIN, LINE_STEP, type LineWidths } from './sheet/lines';
   import BoxInput from './BoxInput.svelte';
   import { REPEAT_MODES, REPEAT_NAMES, type RepeatMode } from './sheet/repeats';
+  import { HOLD_NAMES, HOLD_SYMBOLS, type HoldSymbol } from './sheet/Hold.svelte';
 
   let { open = $bindable(false), transposed, instrumentId, range, margins, lineWidths,
     ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
-    playback, onplayback, playbackInstrumentId, onplaybackinstrument, onactivate }: {
+    playback, onplayback, playbackInstrumentId, onplaybackinstrument, holdSymbol, onholdsymbol, persistentLines, onpersistentlines, onactivate }: {
     open?: boolean;
     /** Runs inside each completed press in Settings, which opens as an overlay page outside the app's own element. */
     onactivate?: () => void;
@@ -45,7 +46,14 @@
     onplayback: (value: boolean) => void;
     playbackInstrumentId: string;
     onplaybackinstrument: (id: string) => void;
+    holdSymbol: HoldSymbol;
+    onholdsymbol: (value: HoldSymbol) => void;
+    persistentLines: boolean;
+    onpersistentlines: (value: boolean) => void;
   } = $props();
+  const holdChoices = $derived(HOLD_SYMBOLS.map((symbol) => ({
+    id: symbol, label: `${HOLD_NAMES[symbol]}${symbol === holdSymbol ? ' ✓' : ''}`, on_select: () => onholdsymbol(symbol),
+  })));
   const LINES = [['origin', 'origin line'], ['octave', 'octave lines']] as const;
   let lower = $state(0);
   let upper = $state(8);
@@ -123,6 +131,8 @@
           <Button on_close={() => onrepeatmode(REPEAT_MODES[(REPEAT_MODES.indexOf(repeatMode) + 1) % REPEAT_MODES.length])}
             >repetition: {REPEAT_NAMES[repeatMode].toLowerCase()}</Button>
           <Button on_close={() => onsimplifyoctaveline(!simplifyOctaveLine)}>simplify octave line: {onOff(simplifyOctaveLine)}</Button>
+          <Button on_close={() => onpersistentlines(!persistentLines)}>persistent octave lines: {onOff(persistentLines)}</Button>
+          <SubKeyframe label={`hold symbol: ${HOLD_NAMES[holdSymbol]}`} items={holdChoices} class="hold-select" />
           <Button on_close={() => oninverted(!inverted)}>order: {inverted ? 'inverted' : 'normal'}</Button>
           <Button on_close={() => onarticulations(!articulations)}>articulations: {onOff(articulations)}</Button>
           <Button on_close={() => onmodifiers(modifierPosition === 'above' ? 'below' : 'above')}>modifiers: {modifierPosition}</Button>

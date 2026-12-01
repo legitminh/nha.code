@@ -13,12 +13,15 @@
   import { Editor, fromSong, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
   import { importScore } from '../import';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
+  import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
 
-  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
+  let { lineWidths, inverted = false, simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
     lineWidths: LineWidths;
     /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
     inverted?: boolean;
     simplifyOctaveLine?: boolean;
+    persistentLines?: boolean;
+    holdSymbol?: HoldSymbol;
     disabled?: boolean;
     /** The instrument the score plays with (Settings → Sheet pane → playback instrument). */
     instrument: InstrumentDefinition;
@@ -306,7 +309,7 @@
       systems: systems.map((system, s) => ({
         marks: marks[s],
         hands: (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
-          hand, stream, stacked: stackStream(stream, { row: ROW, mod: 0, gap: GAP }, simplifyOctaveLine),
+          hand, stream, stacked: stackStream(stream, { row: ROW, mod: 0, gap: GAP }, simplifyOctaveLine, persistentLines),
         })),
       })),
       cursor: found,
@@ -567,9 +570,9 @@
                           {@const own = (note.tied ? 0 : 1) + i}
                           {@const x0 = (note.frame + own * note.step) * U}
                           {@const w = note.step * U}
-                          <line class="hold" class:unconfirmed={note.pending !== undefined && own >= note.pending}
-                            data-live={note.pending === undefined ? undefined : own >= note.pending ? 'unconfirmed' : 'confirmed'}
-                            style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
+                          <Hold symbol={holdSymbol} {x0} {w} {y} cell={CELL} color={octaveLineColor(note.octave)} digit={note.digit}
+                            unconfirmed={note.pending !== undefined && own >= note.pending}
+                            live={note.pending === undefined ? undefined : own >= note.pending ? 'unconfirmed' : 'confirmed'} />
                         {/each}
                       {/if}
                     {/each}
@@ -621,7 +624,6 @@
   .octave-zero, .octave-line { stroke: currentColor; }
   .octave-glyph line { stroke-linecap: round; }
   .barline { stroke: var(--tertiary); stroke-width: 1; }
-  .hold { stroke: currentColor; stroke-width: 1.5; }
   .measure-hit { fill: transparent; cursor: text; }
   .sheet-note {
     fill: currentColor;
@@ -633,7 +635,6 @@
   }
   .sheet-note { stroke-width: 0; }
   .sheet-note.unconfirmed { fill: none !important; stroke-width: 1px; stroke-opacity: .5; }
-  .hold.unconfirmed { stroke-opacity: .5; }
   .live-head { stroke: var(--primary); stroke-width: 2; pointer-events: none; }
   /* The cursor is a highlight, like the playhead: insert mode a little stronger than normal mode. */
   .editor-cursor, .editor-playhead { fill: var(--primary); pointer-events: none; }
