@@ -358,9 +358,10 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.18.0**, latest release verified on 2026-11-30, from upstream revision
-`cd07d53` (archive SHA-256 `f28a9f66a4e3c74c6a3c837897e3d76e5fc977d0f2b2edb2cfc18b600c8f9673`).
-Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on.
+Version **0.19.0**, latest release verified on 2026-11-30, from upstream revision
+`691348c` (archive SHA-256 `c507a74e27381fa4ab7d78079b28e6217f033bd8b848ab8883a08e91f716ee70`).
+Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on, and
+colors shortcuts and keys in OKLCH.
 The official release archive is committed in `vendor/` and locked in
 `package-lock.json`, so a clean checkout needs no Keyflow source build.
 Source: https://github.com/legitminh/keyflow
