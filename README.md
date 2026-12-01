@@ -358,10 +358,12 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.19.0**, latest release verified on 2026-11-30, from upstream revision
-`691348c` (archive SHA-256 `c507a74e27381fa4ab7d78079b28e6217f033bd8b848ab8883a08e91f716ee70`).
-Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on, and
-colors shortcuts and keys in OKLCH.
+Version **0.20.0**, latest release verified on 2026-11-30, from upstream revision
+`3118dbd` (archive SHA-256 `31a9f60e685572b25d18bf52fffc490f7d4d54af91158a5acf448747acf741ac`).
+Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
+colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
+engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with
+`css_color_to_rgb`.
 The official release archive is committed in `vendor/` and locked in
 `package-lock.json`, so a clean checkout needs no Keyflow source build.
 Source: https://github.com/legitminh/keyflow
