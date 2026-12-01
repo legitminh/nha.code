@@ -248,35 +248,40 @@ evenly across it.
 
 Insert mode:
 
-Insert mode writes one **timeframe** (cell) at a time:
+Insert mode writes one **timeframe** (cell) at a time, and the cursor works like a text cursor:
+timeframes are the document's lines and the notes starting in a frame are its characters, from
+low to high. Dashes only draw how long a note lasts, so the cursor skips them.
 
-- **0–9, a, b** write that note in the current octave at the cursor's frame and stack upward:
-  the cursor moves to the next line up in the same frame, so **3 4** is the chord 3,4 (the
-  cursor waits above the 4). **Enter** moves to the next timeframe (one cell), whatever the width:
-  a longer note only adds dashes, it does not move the next frame. On an empty frame Enter leaves
-  a rest; past the measure's end it goes into the next measure (a new one past the last). The
-  cursor lands above the notes still sounding there: dashes only draw how long a note lasts, so
-  stacking skips them.
-- **Backspace** deletes the element before the cursor, like text. Above the chord 3 4 that is
-  the 4; with the cursor on the 4 it is the 3, and the notes above move down a line to close the
-  gap (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top
-  note of the previous frame; from an empty frame (or one with only dashes) the cursor also goes
-  back into that frame, undoing the Enter.
+- **0–9, a, b** write that note in the current octave at the cursor and stack upward: the cursor
+  moves just above the new note, so **3 4** is the chord 3,4 (the cursor waits above the 4).
+  Typing with the cursor on a note inserts below it, like text: that note and the ones above
+  move up a line.
+- **Enter** moves to the next timeframe (one cell), whatever the width: a longer note only adds
+  dashes, it does not move the next frame. On an empty frame Enter leaves a rest; past the
+  measure's end it goes into the next measure (a new one past the last). The cursor lands above
+  the notes still sounding there.
+- **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
+  with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
+  (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
+  of the previous frame; from an empty frame (or one with only dashes) the cursor also goes back
+  into that frame, undoing the Enter.
+- **Left** and **Right** go to the previous and next timeframe (like Up and Down in a text
+  document), keeping the cursor's place in the stack counted from the bottom. **Up** and
+  **Down** go to the next higher or lower note in the frame, then on into the next or previous
+  frame (like Left and Right in text). They follow the screen: with the default Order (octave 0
+  on top) the higher note is below, so Down goes higher.
 - The **width** is how long each written note lasts, a default like the octave: it starts at
   1/4 of a measure (one timeframe at the default resolution 4). **w** then hex digits sets it in
   timeframes of the cursor's line, with as many digits as the resolution needs to write
   resolution − 1 (one digit up to resolution 16, two from 17); all zeros means a whole measure.
-  **h** and **l** make it one timeframe shorter or longer (1 timeframe to a whole measure). A note
-  longer than the rest of the measure holds across the barline.
+  **h** and **l** make it one timeframe shorter or longer, past a measure too. A note runs on
+  across barlines and is never cut short: a note already further along its line moves up a line.
 - The octave starts at 4. **o** then a digit sets it (**o 5 4**: octave 5, then write 4);
-  **j** and **k** lower and raise it.
-- The arrow keys move the cursor one cell; up and down move to the line visually above or below (with
-  the default Order, octave 0 on top, the higher-pitched line is below), making a new line there
-  if there is none. A line is only drawn where it is used, and an empty one disappears when the
-  cursor leaves it. Arrows never leave the stream: in a two-stream project, switch hands in normal mode.
-- **Octave invariant**: a note on a higher line moves up by octaves until it sounds above every
-  line below it (3 written over 3 becomes the next octave's 3), and a note on a lower line moves
-  down.
+  **j** and **k** lower and raise it. Changing the octave moves the cursor within its frame to
+  where that octave belongs (under the lowest note at or above it), so the note you type next
+  lands where you mean it. A keyboard-pane key does the same with its own pitch.
+- **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
+  octaves (3 written over 3 becomes the next octave's 3).
 - **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine
   (`src/lib/editor/live.ts`, standalone: it takes key events in time and a clock that turns seconds
   into cells) guesses what is being played: every note starts and ends at the nearest cell (at least

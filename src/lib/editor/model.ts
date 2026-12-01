@@ -36,6 +36,8 @@ export const MAX_OCTAVE = 8;
 const A0 = 21;
 const MAX_MIDI = 21 + 12 * 9 - 1;
 const EPSILON = 1e-9;
+/** The longest width, in measures. */
+const MAX_WIDTH_MEASURES = 16;
 
 const emptyLine = (cells: number, resolution?: number): Line => ({ ...(resolution ? { resolution } : {}), cells: Array(cells).fill(null) });
 const emptyStream = (cells: number): Stream => ({ lines: [emptyLine(cells)] });
@@ -188,7 +190,7 @@ export class Editor {
       const r = this.resolutionOf();
       this.pendingWidth += value.toString(16);
       if (this.pendingWidth.length < this.widthDigits(r)) { this.message = `width: ${this.pendingWidth}…`; return; }
-      // All zeros means the whole measure; a width is at most a measure.
+      // All zeros means the whole measure.
       const frames = parseInt(this.pendingWidth, 16) || r;
       this.pendingWidth = null;
       this.setWidthCells(frames, r);
@@ -198,6 +200,7 @@ export class Editor {
       this.pendingOctave = false;
       if (value > MAX_OCTAVE) { this.message = `no octave ${value.toString(16)}`; return; }
       this.octave = value;
+      this.relocate(pitchOf(value, 0));
       this.message = `octave ${value}`;
       return;
     }
@@ -206,28 +209,57 @@ export class Editor {
   }
 
   /**
-   * Writes a note at the cursor (from a digit, or a piano key) lasting the current width, then
-   * moves up to the next free line of the frame, so the next note stacks above it.
+   * Writes a note at the cursor (from a digit, or a piano key) lasting the current width; the
+   * cursor moves just above it, so the next note stacks above it. The cursor is
+   * an insertion point, like in text: on a line that already sounds here, that note and the ones
+   * above it move up a line to make room. A note is never cut short: whatever takes its line
+   * further on moves up too.
    */
   write(midi: number) {
     this.pendingOctave = false;
     this.pendingWidth = null;
-    const pitch = this.fit(midi);
     const at = { ...this.cursor };
-    // Whatever was here goes: a note is replaced, a dash cuts the note it belonged to.
-    this.clearFrom(at);
-    this.line().cells[at.cell] = { midi: pitch };
+    const [moment] = this.span(at);
+    if (this.cellValue(at) !== null && !this.shiftUp(at.measure, at.hand, moment, at.line)) {
+      // No room to insert here (a line above is taken further on): write on top instead.
+      at.line = this.slotAt(at.measure, at.hand, moment);
+      this.ensureLine(at.measure, at.hand, at.line);
+      at.cell = Math.min(this.resolutionOf(at) - 1, Math.floor(moment * this.resolutionOf(at) + EPSILON));
+      this.cursor = { ...at };
+    }
+    const pitch = this.fit(midi, at);
+    this.line(at).cells[at.cell] = { midi: pitch };
     const cut = this.extend(at, this.width);
-    this.message = cut ? 'shortened: the line is taken further on'
+    this.message = cut ? 'shortened: no room further on'
       : pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
-    this.placeCursor(at.measure, at.cell / this.resolutionOf(at));
+    // Like typing text, the cursor stays just after the new note: the note above it, or the slot on top.
+    const list = this.positions(at.measure, at.hand, moment);
+    this.placeAt(at.measure, moment, list.find((line) => line > at.line) ?? list.at(-1)!);
     return pitch;
   }
 
-  /** A piano key: its own octave becomes the current octave, then it is written. */
+  /** A piano key: its own octave becomes the current octave; the cursor moves to where its pitch belongs, then it is written. */
   writeKey(midi: number) {
     this.octave = octaveOfMidi(midi);
+    this.relocate(midi + .5);
     return this.write(midi);
+  }
+
+  /**
+   * Moves the cursor within its frame to where `pitch` belongs: under the lowest line sounding
+   * at or above it (so a note there is inserted below that line), or on top.
+   */
+  relocate(pitch: number) {
+    const { measure, hand } = this.cursor;
+    const [at] = this.span();
+    const lines = this.stream(measure, hand).lines;
+    let line = this.slotAt(measure, hand, at);
+    for (let j = 0; j < lines.length; j++) {
+      const sounding = this.pitchAt(measure, hand, j, at);
+      if (sounding !== undefined && sounding >= pitch) { line = j; break; }
+    }
+    if (line === this.cursor.line) return;
+    this.placeAt(measure, at, line);
   }
 
   /**
@@ -302,6 +334,7 @@ export class Editor {
   shiftOctave(by: number) {
     this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
     this.pendingOctave = false;
+    this.relocate(pitchOf(this.octave, 0));
     this.message = `octave ${this.octave}`;
   }
 
@@ -313,7 +346,7 @@ export class Editor {
     this.message = `width: type ${digits} hex digit${digits > 1 ? 's' : ''}`;
   }
 
-  /** h / l: the width one timeframe shorter or longer (1 to a whole measure). */
+  /** h / l: the width one timeframe shorter or longer (at least one; a note can run on past its measure). */
   shiftWidth(by: number) {
     this.pendingWidth = null;
     const r = this.resolutionOf();
@@ -321,7 +354,7 @@ export class Editor {
   }
 
   private setWidthCells(cells: number, resolution: number) {
-    const frames = Math.max(1, Math.min(resolution, cells));
+    const frames = Math.max(1, Math.min(MAX_WIDTH_MEASURES * resolution, cells));
     this.width = frames / resolution;
     this.message = `width ${frames}/${resolution}`;
   }
@@ -414,6 +447,62 @@ export class Editor {
     return moved;
   }
 
+  /** Where the note sounding on a line at a cell starts (back over its dashes, across barlines). */
+  private headOf(measure: number, hand: Hand, line: number, cell: number) {
+    let m = measure;
+    let c = cell;
+    for (let guard = 0; guard < 100000; guard++) {
+      const cells = this.stream(m, hand).lines[line].cells;
+      if (cells[c] !== 'hold') return { measure: m, cell: c };
+      if (c > 0) { c--; continue; }
+      const before = this.project.measures[m - 1]?.streams[hand].lines[line];
+      if (!before || before.cells.at(-1) === null || before.cells.at(-1) === undefined) return { measure: m, cell: c };
+      m--;
+      c = before.cells.length - 1;
+    }
+    return { measure: m, cell: c };
+  }
+
+  /**
+   * Makes room on `from` at a moment: every note sounding there on that line or above moves up a
+   * line (its whole length), top first. Returns false (and changes nothing) when one cannot.
+   */
+  private shiftUp(measure: number, hand: Hand, at: number, from: number) {
+    const lines = this.stream(measure, hand).lines;
+    const log: { measure: number; line: number; cell: number; value: Cell }[] = [];
+    const set = (m: number, line: number, cell: number, value: Cell) => {
+      const cells = this.stream(m, hand).lines[line].cells;
+      log.push({ measure: m, line, cell, value: cells[cell] });
+      cells[cell] = value;
+    };
+    const added: number[] = [];
+    for (let j = lines.length - 1; j >= from; j--) {
+      const r = lineResolution(this.measure(measure), lines[j]);
+      const c = Math.min(r - 1, Math.floor(at * r + EPSILON));
+      if (lines[j].cells[c] === null) continue;
+      const head = this.headOf(measure, hand, j, c);
+      const cells = this.chain(head.measure, hand, j, head.cell);
+      for (const { measure: m } of cells) {
+        const stream = this.stream(m, hand).lines;
+        if (stream.length <= j + 1) { added.push(m); this.ensureLine(m, hand, j + 1); }
+      }
+      const free = cells.every(({ measure: m, cell }) => {
+        const [lower, upper] = [this.stream(m, hand).lines[j], this.stream(m, hand).lines[j + 1]];
+        return lineResolution(this.measure(m), lower) === lineResolution(this.measure(m), upper) && upper.cells[cell] === null;
+      });
+      if (!free) {
+        for (const entry of log.reverse()) this.stream(entry.measure, hand).lines[entry.line].cells[entry.cell] = entry.value;
+        for (const m of added) this.prune(m, hand);
+        return false;
+      }
+      for (const { measure: m, cell } of cells) {
+        set(m, j + 1, cell, this.stream(m, hand).lines[j].cells[cell]);
+        set(m, j, cell, null);
+      }
+    }
+    return true;
+  }
+
   private ensureLine(measure: number, hand: Hand, line: number) {
     const lines = this.stream(measure, hand).lines;
     while (lines.length <= line) lines.push(emptyLine(this.measure(measure).resolution));
@@ -427,16 +516,7 @@ export class Editor {
     while (measure >= this.project.measures.length) {
       this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
-    const hand = this.cursor.hand;
-    const lines = this.stream(measure, hand).lines;
-    const slot = this.slotAt(measure, hand, at);
-    if (slot === lines.length) {
-      // A new line above a line with its own resolution (a triplet line…) keeps it.
-      const own = lines[slot - 1]?.resolution;
-      lines.push(emptyLine(own ?? this.measure(measure).resolution, own));
-    }
-    const r = lineResolution(this.measure(measure), lines[slot]);
-    this.moveTo({ measure, hand, line: slot, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    this.placeAt(measure, at, this.slotAt(measure, this.cursor.hand, at));
   }
 
   /**
@@ -490,7 +570,8 @@ export class Editor {
       }
       if (offset + c / r >= end - EPSILON) return false;
       const cells = this.stream(m, hand).lines[line].cells;
-      if (cells[c] !== null) return true;
+      // Taken further on: that note (and what sounds above it) moves up a line.
+      if (cells[c] !== null && !this.shiftUp(m, hand, c / r, line)) return true;
       cells[c++] = 'hold';
     }
     return false;
@@ -498,44 +579,73 @@ export class Editor {
 
   // ── Moving ───────────────────────────────────────────────────────────────
 
-  /** Moves the cursor one cell along its line; across barlines, and past the end makes a measure when `create`. */
-  step(by: 1 | -1, create = this.mode === 'insert') {
-    const { measure, cell } = this.cursor;
-    const r = this.resolutionOf();
-    if (cell + by >= 0 && cell + by < r) {
-      this.moveTo({ ...this.cursor, cell: cell + by });
-      return true;
+  // Like a text document: frames are its lines and the notes starting in a frame its characters.
+  // Left and right go to the previous or next frame; up and down go to the next higher or lower
+  // note, then on into the next or previous frame. Dashes only show length: they are skipped.
+
+  /** Where the cursor can stop in a frame, bottom to top: each note starting there, then the slot on top. */
+  positions(measure: number, hand: Hand, at: number) {
+    const slot = this.slotAt(measure, hand, at);
+    return [...this.startsAt(measure, hand, at).map((start) => start.line).filter((line) => line < slot).sort((a, b) => a - b), slot];
+  }
+
+  /** The cursor's place among its frame's positions (on a dash: the next position up). */
+  private positionIndex() {
+    const [at] = this.span();
+    const list = this.positions(this.cursor.measure, this.cursor.hand, at);
+    const index = list.findIndex((line) => line >= this.cursor.line);
+    return { list, index: index < 0 ? list.length - 1 : index };
+  }
+
+  /** Puts the cursor on a line at a moment (the slot on top may be a new line). */
+  private placeAt(measure: number, at: number, line: number) {
+    while (measure >= this.project.measures.length) {
+      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
-    let next = measure + by;
-    if (next < 0) return false;
-    if (next >= this.project.measures.length) {
-      if (!create) return false;
-      this.project.measures.push(emptyMeasure(this.measure(measure).resolution));
-      next = this.project.measures.length - 1;
+    const hand = this.cursor.hand;
+    const lines = this.stream(measure, hand).lines;
+    if (line >= lines.length) {
+      const own = lines.at(-1)?.resolution;
+      while (lines.length <= line) lines.push(emptyLine(own ?? this.measure(measure).resolution, own));
     }
-    const lines = this.stream(next).lines;
-    const line = Math.min(this.cursor.line, lines.length - 1);
-    const cells = lineResolution(this.measure(next), lines[line]);
-    this.moveTo({ measure: next, hand: this.cursor.hand, line, cell: by > 0 ? 0 : cells - 1 });
+    const r = lineResolution(this.measure(measure), lines[line]);
+    this.moveTo({ measure, hand, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+  }
+
+  /** The frame after the cursor's, or undefined past the last measure unless insert mode makes one. */
+  private nextFrame() {
+    const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / this.resolutionOf());
+    if (target.measure >= this.project.measures.length) {
+      if (this.mode !== 'insert') return undefined;
+      while (target.measure >= this.project.measures.length) {
+        this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+      }
+    }
+    return target;
+  }
+
+  /** Left / right: the previous or next frame, at the same place in it (counted from the bottom). */
+  frameStep(by: 1 | -1) {
+    const { index } = this.positionIndex();
+    const target = by > 0 ? this.nextFrame() : this.previousFrame();
+    if (!target) return false;
+    const list = this.positions(target.measure, this.cursor.hand, target.at);
+    this.placeAt(target.measure, target.at, list[Math.min(index, list.length - 1)]);
     return true;
   }
 
-  /**
-   * One line up (higher pitch, `by` = 1) or down (-1) at the same moment, within the stream.
-   * Past the top or bottom line, insert mode makes a new line there (only drawn where it is used).
-   */
-  climb(by: 1 | -1) {
-    const lines = this.stream().lines;
+  /** Up / down (in pitch): the next higher or lower note of the frame, then on into the next or previous frame. */
+  nodeStep(by: 1 | -1) {
+    const { list, index } = this.positionIndex();
     const [at] = this.span();
-    let target = this.cursor.line + by;
-    if (target < 0 || target >= lines.length) {
-      if (this.mode !== 'insert') return false;
-      const cells = this.measure().resolution;
-      if (target < 0) { lines.unshift(emptyLine(cells)); target = 0; this.cursor = { ...this.cursor, line: this.cursor.line + 1 }; }
-      else lines.push(emptyLine(cells));
+    if (index + by >= 0 && index + by < list.length) {
+      this.placeAt(this.cursor.measure, at, list[index + by]);
+      return true;
     }
-    const r = lineResolution(this.measure(), lines[target]);
-    this.moveTo({ ...this.cursor, line: target, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    const target = by > 0 ? this.nextFrame() : this.previousFrame();
+    if (!target) return false;
+    const next = this.positions(target.measure, this.cursor.hand, target.at);
+    this.placeAt(target.measure, target.at, by > 0 ? next[0] : next.at(-1)!);
     return true;
   }
 

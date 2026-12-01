@@ -122,9 +122,9 @@
     if (active instanceof HTMLElement && active.closest('button, input, textarea, select, [role="button"]')) return;
     run(() => editor.next());
   }
-  // Up and Down move visually: with the default order (octave 0 on top) up is the lower line.
-  const up = () => run(() => editor.climb(inverted ? 1 : -1));
-  const down = () => run(() => editor.climb(inverted ? -1 : 1));
+  // Up and Down go to the next higher or lower note (then on into the next or previous frame).
+  const up = () => run(() => editor.nodeStep(inverted ? 1 : -1));
+  const down = () => run(() => editor.nodeStep(inverted ? -1 : 1));
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
@@ -348,8 +348,8 @@
         </div>
       {/if}
       <div class="editor-group" aria-label="Cursor">
-        <StaticButton keys="arrowleft" on_close={() => run(() => editor.step(-1))}><span class="visually-hidden">left</span></StaticButton>
-        <StaticButton keys="arrowright" on_close={() => run(() => editor.step(1))}><span class="visually-hidden">right</span></StaticButton>
+        <StaticButton keys="arrowleft" on_close={() => run(() => editor.frameStep(-1))}><span class="visually-hidden">left</span></StaticButton>
+        <StaticButton keys="arrowright" on_close={() => run(() => editor.frameStep(1))}><span class="visually-hidden">right</span></StaticButton>
         <StaticButton keys="arrowup" on_close={up}><span class="visually-hidden">up</span></StaticButton>
         <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
         {#if focused}

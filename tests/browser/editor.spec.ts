@@ -46,26 +46,29 @@ test('the editor pane opens in insert mode with one measure and writes a timefra
   await expect(page.locator('.keyboard-view')).toHaveCount(1);
 });
 
-test('digits stack a chord low to high; backspace removes the top note, then the frame before', async ({ page }) => {
+test('digits stack a chord; a lower octave moves the cursor down; backspace deletes before the cursor', async ({ page }) => {
   await page.goto('/');
   await page.keyboard.press('w');
-  // o 5 4: octave 5, then 4. j lowers to 4: the 3 stacks above the 4 of octave 5, so it goes to octave 6.
-  await type(page, 'o', '5', '4', 'j', '3');
-  expect(await notes(page)).toEqual(['4@85/0', '3@96/1']);
-  // The cursor waits on the next line up, in the same frame.
-  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '2');
-  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
+  // o 5 4: octave 5, then 4; the cursor waits above it.
+  await type(page, 'o', '5', '4');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '1');
+  // j lowers to octave 4: the cursor moves under the 4 of octave 5, so 3 goes below it.
+  await type(page, 'j');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
+  await type(page, '3');
+  expect(await notes(page)).toEqual(['3@72/0', '4@85/1']);
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '1');
   await type(page, 'Enter', '7');
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '1');
-  // Backspace: the 7, then (its frame now empty) the chord's top note, the 3.
+  // Backspace: the 7, then (its frame now empty) the previous frame's top note, the 4.
   await type(page, 'Backspace', 'Backspace');
-  expect(await notes(page)).toEqual(['4@85/0']);
+  expect(await notes(page)).toEqual(['3@72/0']);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '1');
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
-  // Backspace deletes the note before the cursor: on the 3 (Up is the lower line), that is the 4,
-  // and the 3 moves down to line 0 with the cursor on it.
-  await type(page, '3', 'ArrowUp', 'Backspace');
-  expect(await notes(page)).toEqual(['3@96/0']);
+  // On the 5 (Up goes to the lower note with octave 0 on top), backspace deletes the 3 before it,
+  // and the 5 moves down to line 0 with the cursor on it.
+  await type(page, '5', 'ArrowUp', 'Backspace');
+  expect(await notes(page)).toEqual(['5@74/0']);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
 });
 
