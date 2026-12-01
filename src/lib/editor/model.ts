@@ -14,6 +14,8 @@ import { DEFAULT_F, lcm, noteResolution, type Hand, type Song, type SongMeasure,
  */
 
 export type Cell = { midi: number; art?: SongNote['art'] } | 'hold' | null;
+/** Names one cell of the project, for marking cells (see writeLive). */
+export const cellKey = (cursor: Cursor) => `${cursor.measure}:${cursor.hand}:${cursor.line}:${cursor.cell}`;
 export type Line = { resolution?: number; cells: Cell[] };
 export type Stream = { lines: Line[] };
 export type EditorMeasure = {
@@ -413,6 +415,77 @@ export class Editor {
     this.message = `deleted measure ${index + 1}`;
   }
 
+  // ── Live playing ─────────────────────────────────────────────────────────
+
+  /**
+   * The cells after the cursor along its line, as time goes on: across barlines into the
+   * same line of the next measures (past the last measure, measures like the last one).
+   * `seconds` is how long each cell lasts, from the measure's f and the line's resolution.
+   */
+  track(count: number): { measure: number; cell: number; resolution: number; seconds: number }[] {
+    const out: { measure: number; cell: number; resolution: number; seconds: number }[] = [];
+    let { measure, cell } = this.cursor;
+    const line = this.cursor.line;
+    const last = this.project.measures.length - 1;
+    const resolutionAt = (m: number) => {
+      const source = this.project.measures[Math.min(m, last)];
+      const own = m <= last ? source.streams[this.cursor.hand].lines[line] : undefined;
+      return own ? lineResolution(source, own) : (m === this.cursor.measure ? this.resolutionOf() : source.resolution);
+    };
+    let r = resolutionAt(measure);
+    while (out.length < count) {
+      if (cell >= r) { measure++; cell = 0; r = resolutionAt(measure); continue; }
+      out.push({ measure, cell, resolution: r, seconds: 1 / (this.fAt(Math.min(measure, last)) * r) });
+      cell++;
+    }
+    return out;
+  }
+
+  /** How long cell `i` after the cursor lasts, in seconds (the live engine's clock). */
+  cellSeconds(i: number) {
+    return this.track(i + 1)[i].seconds;
+  }
+
+  /**
+   * Writes live-played notes (cells after the cursor, see LiveEngine) onto the cursor's line and
+   * lines above it: notes that overlap stack by pitch, the lowest on the cursor's line. Cells a
+   * note has not confirmed are recorded in `pending` (the preview draws them half opaque).
+   * Afterwards the cursor goes to the cell after the last note, on its line.
+   */
+  writeLive(notes: { midi: number; start: number; end: number; confirmed?: number }[], pending?: Set<string>) {
+    if (!notes.length) return;
+    const base = { ...this.cursor };
+    const length = Math.max(...notes.map((note) => note.end));
+    const track = this.track(length + 1);
+    // Lines: like stacking a chord, each note goes just above the lower notes it overlaps.
+    const levels = new Map<(typeof notes)[number], number>();
+    const sorted = [...notes].sort((a, b) => a.midi - b.midi || a.start - b.start);
+    for (const note of sorted) {
+      let level = 0;
+      for (const [other, l] of levels) if (other.start < note.end && note.start < other.end) level = Math.max(level, l + 1);
+      levels.set(note, level);
+    }
+    for (const note of [...sorted].sort((a, b) => (levels.get(a)! - levels.get(b)!) || a.start - b.start)) {
+      const line = base.line + levels.get(note)!;
+      for (let k = note.start; k < note.end; k++) {
+        const spot = track[k];
+        while (spot.measure >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+        const measure = this.measure(spot.measure);
+        const lines = measure.streams[base.hand].lines;
+        while (lines.length <= line) lines.push(emptyLine(spot.resolution, spot.resolution === measure.resolution ? undefined : spot.resolution));
+        const cursor = { measure: spot.measure, hand: base.hand, line, cell: spot.cell };
+        lines[line].cells[spot.cell] = k === note.start ? { midi: this.fit(note.midi, cursor) } : 'hold';
+        if (pending && k - note.start >= (note.confirmed ?? note.end - note.start)) pending.add(cellKey(cursor));
+      }
+    }
+    const after = track[length];
+    while (after.measure >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+    this.cursor = { measure: after.measure, hand: base.hand, line: Math.min(base.line, this.stream(after.measure, base.hand).lines.length - 1), cell: after.cell };
+    const r = this.resolutionOf();
+    if (this.cursor.cell >= r) this.cursor.cell = r - 1;
+    this.message = '';
+  }
+
   /** Insert or normal mode. An empty line under the cursor stays (normal mode can set its resolution) until the cursor leaves it. */
   setMode(mode: Mode) {
     this.mode = mode;
@@ -423,8 +496,11 @@ export class Editor {
 
 // ── Song format ───────────────────────────────────────────────────────────
 
-/** The project as a song (version 2): what the sheet shows, playback plays and export saves. */
-export function toSong(project: Project, id = 'editor'): Song {
+/**
+ * The project as a song (version 2): what the sheet shows, playback plays and export saves.
+ * With `pending` (cells from writeLive), each note gets `pending`: its first cell not yet confirmed.
+ */
+export function toSong(project: Project, id = 'editor', pending?: Set<string>): Song {
   const editor = new Editor(project);
   const measures = project.measures.map((measure, m): SongMeasure => {
     const notes: SongNote[] = [];
@@ -442,7 +518,9 @@ export function toSong(project: Project, id = 'editor'): Song {
             ? m > 0 ? editor.pitchAt(m - 1, hand, level, 1 - EPSILON) : undefined
             : cell.midi;
           if (head === undefined) return;
-          notes.push({ at: i, len, midi: head, ...(cell === 'hold' ? { tied: true } : {}), ...(hand === 'left' ? { hand: 'left' as const } : {}),
+          let unconfirmed = -1;
+          if (pending) for (let k = 0; k < len && unconfirmed < 0; k++) if (pending.has(cellKey({ measure: m, hand, line: level, cell: i + k }))) unconfirmed = k;
+          notes.push({ at: i, len, midi: head, ...(unconfirmed >= 0 ? { pending: unconfirmed } : {}), ...(cell === 'hold' ? { tied: true } : {}), ...(hand === 'left' ? { hand: 'left' as const } : {}),
             ...(level ? { level } : {}), ...(cell !== 'hold' && cell.art ? { art: cell.art } : {}) });
         });
       });

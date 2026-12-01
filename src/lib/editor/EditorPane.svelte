@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { InputFrame, NumberBox, StaticButton, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
   import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout } from '../sheet/layout';
   import type { LineWidths } from '../sheet/lines';
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
   import { readPref, writePref } from '../preferences';
-  import { Editor, MAX_OCTAVE, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+  import { Editor, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+  import { LiveEngine, cellClock, type LiveGuess } from './live';
 
   let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, onpreview }: {
     lineWidths: LineWidths;
@@ -50,6 +51,54 @@
   /** Piano keys write while the editor is in insert mode. */
   export function writing() { return !disabled && editor.mode === 'insert'; }
   export function writeKey(midi: number) { run(() => { editor.writeKey(midi); }); }
+
+  // ── Live playing ─────────────────────────────────────────────────────────
+  // Holding keys plays live from the cursor: the LiveEngine guesses the notes from the key
+  // events, the view previews its guess (unconfirmed cells half opaque), and releasing the
+  // last key writes the notes and moves the cursor past them.
+  let engine: LiveEngine | undefined;
+  let guess = $state.raw<LiveGuess | undefined>();
+  let frameRequest = 0;
+  const now = () => performance.now() / 1000;
+
+  export function liveOn(midi: number) {
+    if (disabled || editor.mode !== 'insert') return;
+    if (!engine?.active) {
+      // A new session starts at the cursor; cells after it last as their measure's f and the line's resolution say.
+      const seconds = editor.track(2048).map((spot) => spot.seconds);
+      engine = new LiveEngine(cellClock((i) => seconds[Math.min(i, seconds.length - 1)]));
+    }
+    editor.octave = Math.max(0, Math.floor((midi - 21) / 12));
+    engine.push({ midi, on: true, time: now() });
+    animate();
+  }
+
+  export function liveOff(midi: number) {
+    if (!engine) return;
+    const final = engine.push({ midi, on: false, time: now() });
+    if (final) {
+      guess = undefined;
+      cancelAnimationFrame(frameRequest);
+      run(() => editor.writeLive(final));
+    } else guess = engine.guess(now());
+  }
+
+  /** Forget a session (keys lost without a release, e.g. the window lost focus). */
+  export function liveCancel() {
+    engine?.reset();
+    guess = undefined;
+    cancelAnimationFrame(frameRequest);
+  }
+
+  function animate() {
+    cancelAnimationFrame(frameRequest);
+    const step = () => {
+      if (!engine?.active) return;
+      guess = engine.guess(now());
+      frameRequest = requestAnimationFrame(step);
+    };
+    step();
+  }
 
   onMount(() => {
     focus();
@@ -121,22 +170,47 @@
   let width = $state(0);
 
   type View = {
+    /** Live playing: where time is now (x in px within that measure). */
+    head?: { measure: MeasureLayout; hand: string; x: number };
     systems: { marks: ReturnType<typeof layoutMarks>[number]; hands: { hand: string; stream: StreamLayout; stacked: ReturnType<typeof stackStream> }[] }[];
     cursor?: { system: number; hand: string; measure: MeasureLayout; from: number; to: number; note: SheetNote };
   };
 
   const view = $derived.by((): View => {
     void version;
-    const song = toSong(editor.project);
+    // While playing live, draw the project with the engine's guess written in (on a copy).
+    let shown = editor;
+    let pending: Set<string> | undefined;
+    if (guess?.notes.length) {
+      shown = new Editor(structuredClone(editor.project));
+      shown.cursor = { ...editor.cursor };
+      pending = new Set();
+      shown.writeLive(guess.notes, pending);
+    }
+    const song = toSong(shown.project, 'editor', pending);
     const columns = Math.max(4, Math.floor((width - 16) / CELL));
     const systems = layoutSystems(song.measures, columns, editor.project.dual);
     const { cursor } = editor;
     const handName = editor.project.dual ? cursor.hand : 'both';
     let found: View['cursor'];
+    let head: View['head'];
+    if (guess) {
+      // The head: how long the keys have been held, as a line through the cell it is in.
+      const whole = Math.floor(guess.head);
+      const spot = editor.track(whole + 1)[whole];
+      for (const system of systems) {
+        const measure = system.hands.find((h) => h.hand === handName)?.stream.measures.find((m) => m.index === spot.measure);
+        if (!measure) continue;
+        const per = measure.resolution / spot.resolution;
+        const from = measure.columnOf[spot.cell * per];
+        const to = measure.columnOf[(spot.cell + 1) * per - 1] + 1;
+        head = { measure, hand: handName, x: (from + (guess.head - whole) * (to - from)) * CELL * measure.unit };
+      }
+    }
     systems.forEach((system, s) => {
       const stream = system.hands.find((h) => h.hand === handName)?.stream;
       const measure = stream?.measures.find((m) => m.index === cursor.measure);
-      if (!stream || !measure) return;
+      if (!stream || !measure || guess) return;
       // The cursor's cell on the measure's grid.
       const r = editor.resolutionOf();
       const per = measure.resolution / r;
@@ -168,6 +242,7 @@
         })),
       })),
       cursor: found,
+      head,
     };
   });
 
@@ -219,13 +294,11 @@
       {#if !focused}
         <span class="editor-hint">click or press i in the editor to write</span>
       {:else if status.mode === 'insert'}
-        <!-- Insert mode: every key that writes is a button. -->
-        <div class="editor-group" aria-label="Notes">
+        <!-- Insert mode: the note keys 0–b are typed straight into the sheet, so they have no
+             toolbar buttons; their bindings stay (hidden), with the other tools shown as buttons. -->
+        <div class="editor-typed" hidden>
           {#each DIGITS as d}
-            {@const key = d.toString(16)}
-            <span class="editor-key" style:--octave-color={octaveLineColor(status.pending ? d : status.octave)}>
-              <StaticButton keys={key} on_close={() => write(d)}><span class="visually-hidden">{status.pending ? 'octave' : 'note'} </span></StaticButton>
-            </span>
+            <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
           {/each}
         </div>
         <div class="editor-group">
@@ -356,19 +429,28 @@
                         data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
                         y={inverted ? height - slot - h : slot} height={h} rx="3" />
                     {/if}
+                    {#if view.head && view.head.measure === measure}
+                      <line class="live-head" x1={view.head.x} x2={view.head.x} y1="0" y2={height} />
+                    {/if}
                     {#each measure.notes as note}
                       {#if !note.cursor && !note.skip}
                         {@const t = stacked.tops.get(note)!}
                         {@const nh = stacked.heights.get(note)!}
                         {@const y = (inverted ? height - t - nh : t) + ROW / 2}
+                        <!-- Live preview: cells not confirmed yet are drawn as a half-opaque outline. -->
                         {#if !note.tied}
-                          <text class="sheet-note" data-midi={note.midi} data-line={note.level ?? 0} style:fill={octaveLineColor(note.octave)}
+                          <text class="sheet-note" class:unconfirmed={note.pending === 0} data-midi={note.midi} data-line={note.level ?? 0}
+                            data-live={note.pending === undefined ? undefined : note.pending === 0 ? 'unconfirmed' : 'confirmed'}
+                            style:fill={octaveLineColor(note.octave)} style:stroke={octaveLineColor(note.octave)}
                             x={(note.frame + note.step / 2) * U} {y}>{note.digit}</text>
                         {/if}
                         {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
-                          {@const x0 = (note.frame + ((note.tied ? 0 : 1) + i) * note.step) * U}
+                          {@const own = (note.tied ? 0 : 1) + i}
+                          {@const x0 = (note.frame + own * note.step) * U}
                           {@const w = note.step * U}
-                          <line class="hold" style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
+                          <line class="hold" class:unconfirmed={note.pending !== undefined && own >= note.pending}
+                            data-live={note.pending === undefined ? undefined : own >= note.pending ? 'unconfirmed' : 'confirmed'}
+                            style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
                         {/each}
                       {/if}
                     {/each}
@@ -407,7 +489,6 @@
   .editor-mode { font-weight: bold; min-width: 6ch; }
   .editor-mode[data-mode='normal'] { color: var(--tertiary); }
   .editor-hint { color: var(--tertiary); }
-  .editor-key { color: var(--octave-color); }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
   .editor-scroll { flex: 1; min-height: 0; overflow: auto; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }
@@ -432,6 +513,10 @@
     dominant-baseline: central;
     pointer-events: none;
   }
+  .sheet-note { stroke-width: 0; }
+  .sheet-note.unconfirmed { fill: none !important; stroke-width: 1px; stroke-opacity: .5; }
+  .hold.unconfirmed { stroke-opacity: .5; }
+  .live-head { stroke: var(--primary); stroke-width: 2; pointer-events: none; }
   .editor-cursor { fill: none; stroke: var(--primary); stroke-width: 1.5; pointer-events: none; }
   .editor-cursor[data-mode='normal'] { fill: var(--primary); fill-opacity: .18; stroke-dasharray: 3 2; }
   [data-focused='false'] .editor-cursor { stroke: var(--tertiary); }

@@ -24,6 +24,8 @@ test('the editor pane opens in insert mode with one measure and writes notes by 
   await expect(editor).toHaveAttribute('data-mode', 'insert');
   await expect(editor).toHaveAttribute('data-focused', 'true');
   await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '1');
+  // Notes are typed straight into the sheet: the toolbar has no 0–b buttons.
+  await expect(page.locator('.editor-toolbar').getByRole('button', { name: /^[0-9ab]$/ })).toHaveCount(0);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
   // f shows like a tempo marking.
   await expect(editor.locator('.sheet-mark').first()).toHaveText('f=0.5');
@@ -97,4 +99,32 @@ test('normal mode: line resolution, measure frequency, two streams, export and r
   await page.reload();
   await expect(page.locator('.editor-stream')).toHaveCount(2);
   expect((await notes(page)).length).toBe(8);
+});
+
+test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells show half opaque, release writes', async ({ page }) => {
+  // A fake clock makes the hold exactly 2.75 cells, however slow the machine is.
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.goto('/');
+  await page.keyboard.press('w');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'true');
+  const live = () => page.locator('.editor-stream [data-live]').evaluateAll((els) => els.map((e) => (e as SVGElement).dataset.live));
+  // Hold 5.0 (keyboard on the focused key) and 5.b (mouse): f=0.5, resolution 4, half a second a cell.
+  // Time stands still except when the test moves it.
+  await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
+  await page.locator('[data-note="5-0"] button').focus();
+  await page.keyboard.down('Enter');
+  const box = (await page.locator('[data-note="5-11"]').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.clock.runFor(1375);
+  // Each note: digit and first dash confirmed, the third cell's dash not yet (2.75 rounds to 3).
+  await expect.poll(live).toEqual(['confirmed', 'confirmed', 'unconfirmed', 'confirmed', 'confirmed', 'unconfirmed']);
+  await expect(page.locator('.live-head')).toHaveCount(1);
+  await page.mouse.up();
+  await page.keyboard.up('Enter');
+  await expect(page.locator('.live-head')).toHaveCount(0);
+  expect(await live()).toEqual([]);
+  expect(await notes(page)).toEqual(['0@81/0', 'b@92/1']);
+  await expect(page.locator('.editor-stream .hold')).toHaveCount(4);
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '3');
 });
