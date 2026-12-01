@@ -19,7 +19,7 @@ export class Player {
   /** Playback speed multiplier (1 = the score's tempo). */
   speed = $state(1);
   /** The shared pointer: where the music and the metronome are. */
-  position = $state<Position>({ measure: 0, tick: 0 });
+  position = $state<Position>({ measure: 0, offset: 0 });
   timeline = $state.raw<Timeline | undefined>();
   readonly metronome: Metronome;
   private engine: AudioEngine;
@@ -40,7 +40,7 @@ export class Player {
     this.stop();
     this.timeline = song ? new Timeline(song) : undefined;
     this.metronome.load(this.timeline);
-    this.position = { measure: 0, tick: 0 };
+    this.position = { measure: 0, offset: 0 };
   }
 
   setInstrument(instrument: InstrumentDefinition) {
@@ -92,7 +92,7 @@ export class Player {
     if (!this.timer) {
       if (!this.notes && !this.clicks) return;
       let from = timeline.timeAt(this.position);
-      if (from >= timeline.duration) { this.position = { measure: 0, tick: 0 }; from = 0; }
+      if (from >= timeline.duration) { this.position = { measure: 0, offset: 0 }; from = 0; }
       this.anchor(from);
     }
     const at = this.songTime();
@@ -107,7 +107,7 @@ export class Player {
 
   /** Move the pointer to the start of a measure; whatever is on continues from there. */
   seek(measure: number) {
-    this.position = { measure, tick: 0 };
+    this.position = { measure, offset: 0 };
     if (!this.timer || !this.timeline) return;
     const at = this.timeline.timeAt(this.position);
     this.anchor(at);
@@ -185,12 +185,15 @@ export class Player {
     }
     if (now >= timeline.duration) {
       this.stop();
-      this.position = { measure: 0, tick: 0 };
+      this.position = { measure: 0, offset: 0 };
       return;
     }
     const position = timeline.positionAt(Math.max(0, now));
-    if (position.measure !== this.position.measure || Math.floor(position.tick) !== Math.floor(this.position.tick)) {
-      this.position = { measure: position.measure, tick: Math.floor(position.tick) };
+    // The pointer moves a grid cell at a time.
+    const grid = timeline.resolutionOf(position.measure);
+    const offset = Math.floor(position.offset * grid + 1e-9) / grid;
+    if (position.measure !== this.position.measure || offset !== this.position.offset) {
+      this.position = { measure: position.measure, offset };
     }
   }
 

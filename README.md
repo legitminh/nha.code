@@ -59,14 +59,14 @@ Requires Node 22.18+ (Node 24 recommended). Open the local URL printed by Vite.
 
 ### Sheet screen
 
-The top bar has two Keyflow toggles: **sheet** (shortcut S) and the keyboard icon
-(shortcut K). Either screen can be on or off; when both are on they sit side by
-side. The choice is remembered per browser. While the sheet is on, the toolbar
+The top bar has three Keyflow toggles: **sheet** (shortcut S), **editor** (W) and the
+keyboard icon (shortcut K). Each screen can be on or off; screens that are on sit side
+by side. The choice is remembered per browser. While the sheet is on, the toolbar
 also shows a **▶/⏸** play button (P) and the song title, a 16-character Keyflow
 `BoundedText` that scrolls itself in a loop when longer (no scrollbar); the title (M) opens the song screen.
 
 Playback works like MuseScore's: ▶ plays the song from the playhead with the
-app's instrument pack, following the score's tempo changes, and ⏸ pauses. The
+app's instrument pack, following the score's speed (f) changes, and ⏸ pauses. The
 current time frame is highlighted, and clicking any measure moves the playhead
 there (playback continues from it). **Sheet pane → Playback** hides the tool and
 **Playback instrument** picks grand piano, violin, cello or flute.
@@ -89,10 +89,10 @@ wraps whole items onto new rows rather than squeezing them, and its menus open b
 - **playback → Start playback from** puts a ▶ triangle (a Keyflow `ButtonPositional`)
   at the start of every measure in its own input frame: click one or type its
   shortcut to start there, Escape cancels, and the sheet keeps scrolling.
-- The metronome follows the score's meter and tempo from the playhead (or along with
+- The metronome follows the score's meter and speed from the playhead (or along with
   playback): a strong click on each measure's downbeat, weaker clicks on the other
-  beats (compound meters such as 6/8 beat in dotted quarters; pickups have no
-  downbeat), and optional in-between clicks. Its dashed cursor moves across the
+  beats (the time signature only says how many beats split a measure; compound meters
+  such as 6/8 beat in dotted quarters; pickups have no downbeat), and optional in-between clicks. Its dashed cursor moves across the
   sheet. **metronome** sets Strong beat, Beat and In-between strength (0–8, 0 is
   silent) and In-between beats per beat (0–7) with Keyflow `NumberBox` fields.
 - Playback follows the notated dynamics (pp … ff set the loudness, sf/sfz accent a
@@ -151,7 +151,8 @@ The sheet has no stave; it only shows which key is pressed when:
   cut by the pickup's length (Für Elise's measure 8). In Expand, that measure and the
   pickup copied after it show as one full measure.
 - Measures wrap to a new stream at the screen edge.
-- Score markings sit above each line: tempo as `bpm=N` when it changes, dynamics
+- Score markings sit above each line: the measure frequency as `f=N` (measures per
+  second) where it is set or changes, dynamics
   (bold italic), short directions such as *dim.* or *a tempo*, and crescendo/
   diminuendo hairpins (which continue onto the next line when needed). Time
   signatures are left out. Markings that would overlap move to a new row, and text
@@ -222,6 +223,69 @@ notehead) is kept once, at the longer length. Converter tests:
 An entry's `tempo_scale` corrects a score whose tempo marking is off: PDMX's
 Für Elise marks ♩=100 in 3/8 (about twice a usual *Poco moto*), so it is scaled
 by 0.65 to ♩=65.
+
+### Editor screen
+
+**editor** (W) opens a fully keyboard-driven editor of nha.code notation. It draws like the
+sheet would export (it follows **Sheet pane → Order**, line widths and **Simplify octave
+line**), and every key it answers is a Keyflow button in its toolbar. The editor takes the
+keyboard in its own Keyflow input frame, so app shortcuts (S, K, …) wait until you leave it;
+click the editor (or open it) to come back. A new project is one measure of resolution 4 at
+`f=0.5`, with the cursor at its start, in **insert** mode. The project is saved in the browser.
+
+The measure is the unit: each measure is split into cells of its **resolution** (default 4),
+and speed is **f**, the measure frequency in measures per second (shown like a tempo mark; there
+are no beats per minute). Inside a measure's stream, notes stack on **lines**: a line holds notes
+one after another, and a line above holds higher pitches. A line can set its **own resolution**,
+independent of the measure's, so a triplet line beside a quintuplet line stays 3 and 5 cells
+(not 15): the measure is drawn as wide as its finest line and each line's cells are spaced
+evenly across it.
+
+Insert mode:
+
+- **0–9, a, b** write that note in the current octave at the cursor and move to the next cell
+  of the line; past the measure's end the cursor goes to the next measure (a new one past the
+  last). **-** holds the note before it through the cell, **space** leaves a rest, **backspace**
+  erases the cell before the cursor.
+- The octave starts at 4. **o** then a digit sets it (**o 5 4**: octave 5, then write 4);
+  **j** and **k** lower and raise it.
+- The arrow keys move the cursor; up and down move to the line visually above or below (with
+  the default Order, octave 0 on top, the higher-pitched line is below), making a new line there
+  if there is none. A line is only drawn where it is used, and an empty one disappears when the
+  cursor leaves it. Arrows never leave the stream: in a two-stream project, switch hands in normal mode.
+- **Octave invariant**: a note on a higher line moves up by octaves until it sounds above every
+  line below it (3 written over 3 becomes the next octave's 3), and a note on a lower line moves
+  down. After writing on an upper line, the cursor drops to the lowest empty line at the next
+  cell: past a stacked chord there is nothing to hover over.
+- Keys pressed on the keyboard pane are written too, in their own octave (which becomes the
+  current octave). Each written note sounds briefly.
+- **Escape** switches to normal mode.
+
+Normal mode:
+
+- **i** returns to insert mode; **Escape** leaves the editor.
+- **g** jumps to a measure (a Keyflow `NumberBox`; Enter applies), then asks for a line of it
+  (**l** asks for a line directly).
+- **rm** sets the measure's resolution and **rl** the line's own resolution; existing notes keep
+  their place at the nearest cell. **f** sets the measure's f (later measures keep it).
+- **ma** adds a measure after this one, **md** deletes it, **x** clears the cell.
+- **h** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
+  removes it when empty; **s** switches between the streams.
+- **p** opens the project menu: new project, import JSON and export JSON. Export saves the
+  project in the song format below, with each note's line and the lines' own resolutions.
+
+### Song format
+
+Songs (`src/songs/*.json`) and editor projects share one measure-centric JSON format,
+version 2. Each measure has `resolution` (cells in a full measure), optional `cells` (a shorter
+measure: a pickup or a cut first ending), optional `f` (measures per second from there on) and
+`rates` (f changes inside the measure), and `notes` with `at` and `len` in cells, `midi`, and
+optional `hand`, `tied`, `grace`, `art` and `level` (the editor's line). `levels.right` /
+`levels.left` list a measure's lines' own resolutions (0 for the measure's); a note on such a
+line counts its cells in that resolution. `marks`, `pedals` and `rates` may sit between cells.
+`time` only groups the metronome's clicks into beats. `scripts/measure_format.py` documents the
+format and converts the older tick-based form (`python3 scripts/measure_format.py src/songs/*.json`);
+both song importers write version 2.
 
 ### Songs from your own files
 

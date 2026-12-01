@@ -1,4 +1,4 @@
-import type { Song, SongMeasure } from './types';
+import { cellsOf, lcm, lengthOf, onGrid, type Song, type SongMeasure } from './types.ts';
 
 /**
  * How the sheet shows repeated sections. Playback always follows the repeats.
@@ -79,15 +79,6 @@ export function playOrder(measures: SongMeasure[]): number[] {
   return order;
 }
 
-/** The full length of a measure in ticks for each measure, from the time signatures (4/4 until one is set). */
-export function fullLengths(measures: SongMeasure[], ticksPerQuarter: number): number[] {
-  let meter: [number, number] = [4, 4];
-  return measures.map((measure) => {
-    if (measure.time) meter = measure.time;
-    return Math.max(measure.duration, meter[0] * ticksPerQuarter * 4 / meter[1]);
-  });
-}
-
 /**
  * The song as played: its measures copied in play order. A copy of the pickup that follows a
  * short measure (a first ending going back to the start) makes one full measure with it: both
@@ -95,12 +86,11 @@ export function fullLengths(measures: SongMeasure[], ticksPerQuarter: number): n
  */
 export function expandSong(song: Song): { song: Song; order: number[] } {
   const order = playOrder(song.measures);
-  const full = fullLengths(song.measures, song.ticksPerQuarter);
   const measures: SongMeasure[] = order.map((source) => ({ ...song.measures[source], source, ...(source === 0 ? { pickup: true } : {}) }));
   for (let k = 1; k < measures.length; k++) {
     const previous = measures[k - 1];
     if (order[k] !== 0 || order[k - 1] === 0) continue;
-    if (previous.duration < full[order[k - 1]] && previous.duration + measures[k].duration <= full[order[k - 1]]) {
+    if (lengthOf(previous) < 1 && lengthOf(previous) + lengthOf(measures[k]) <= 1 + 1e-9) {
       previous.joined = true;
       measures[k].joined = true;
     }
@@ -108,15 +98,22 @@ export function expandSong(song: Song): { song: Song; order: number[] } {
   return { song: { ...song, measures }, order };
 }
 
-const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-
 /** A short measure and the pickup copied after it, as the one full measure they make together. */
-function joinMeasures(a: SongMeasure, b: SongMeasure): SongMeasure {
-  const shift = <T extends { start: number }>(items: T[] | undefined) => (items ?? []).map((item) => ({ ...item, start: item.start + a.duration }));
+function joinMeasures(first: SongMeasure, second: SongMeasure): SongMeasure {
+  const [a, b] = [onGrid(first), onGrid(second)];
+  const resolution = lcm(a.resolution, b.resolution);
+  const [ka, kb] = [resolution / a.resolution, resolution / b.resolution];
+  const shift = cellsOf(a) * ka;
+  const place = <T extends { at: number }>(items: T[] | undefined, k: number, by: number) => (items ?? []).map((item) => ({ ...item, at: item.at * k + by }));
+  const notes = (m: typeof a, k: number, by: number) => m.notes.map(({ step: _step, ...note }) => ({ ...note, at: note.at * k + by, len: note.len * k, level: undefined }));
+  const cells = cellsOf(a) * ka + cellsOf(b) * kb;
   return {
-    number: a.number, duration: a.duration + b.duration, resolution: gcd(gcd(a.resolution, b.resolution), a.duration),
-    notes: [...a.notes, ...shift(b.notes)], marks: [...(a.marks ?? []), ...shift(b.marks)],
-    tempos: [...(a.tempos ?? []), ...shift(b.tempos)], pedals: [...(a.pedals ?? []), ...shift(b.pedals)],
+    number: a.number, resolution, ...(cells !== resolution ? { cells } : {}),
+    ...(a.f !== undefined ? { f: a.f } : {}),
+    notes: [...notes(a, ka, 0), ...notes(b, kb, shift)].map(({ level: _level, ...note }) => note),
+    marks: [...place(a.marks, ka, 0), ...place(b.marks, kb, shift)],
+    rates: [...place(a.rates, ka, 0), ...place(b.rates, kb, shift), ...(b.f !== undefined ? [{ at: shift, f: b.f }] : [])],
+    pedals: [...place(a.pedals, ka, 0), ...place(b.pedals, kb, shift)],
     ...(a.time ? { time: a.time } : {}), ...(a.repeat ? { repeat: a.repeat } : {}), ...(a.ending ? { ending: a.ending } : {}),
     ...(a.jump ? { jump: a.jump } : {}), source: a.source,
   };
@@ -127,12 +124,12 @@ export const sectionLabel = (id: number) => [...id.toString(16)].reverse().join(
 
 /** One thing on the sheet: a measure of the score, or (programmatic) a § measure replaying a section. */
 export type DisplayItem =
-  | { kind: 'measure'; measure: SongMeasure; source: number; index: number; plays: number[]; full: number; pickup: boolean;
+  | { kind: 'measure'; measure: SongMeasure; source: number; index: number; plays: number[]; pickup: boolean;
       /** Draw the score's repeat barlines, endings and navigation (traditional mode). */
       traditional: boolean;
       /** Section brackets that open ("[§ id") or close ("]") on this measure (programmatic mode). */
       opens: number[]; closes: number[];
-      /** Ticks to add to a position in played measure k to place it in this measure (a joined pickup). */
+      /** Fraction of a measure to add to a position in played measure k to place it in this measure (a joined pickup). */
       offsets?: Record<number, number> }
   | { kind: 'section'; id: number; index: number; plays: number[] };
 
@@ -143,10 +140,9 @@ export type DisplayItem =
  */
 export function displayItems(song: Song, mode: RepeatMode): DisplayItem[] {
   const { song: played, order } = expandSong(song);
-  const full = fullLengths(song.measures, song.ticksPerQuarter);
   const measureItem = (source: number, index: number, plays: number[], measure = song.measures[source]): DisplayItem => ({
     kind: 'measure', measure, source, index, plays, pickup: source === 0 || !!measure.pickup,
-    full: full[source], traditional: mode === 'traditional', opens: [], closes: [],
+    traditional: mode === 'traditional', opens: [], closes: [],
   });
   if (mode === 'expand') {
     // A short first ending and the pickup copied after it show as one full measure.
@@ -155,7 +151,7 @@ export function displayItems(song: Song, mode: RepeatMode): DisplayItem[] {
       const measure = played.measures[k];
       const next = played.measures[k + 1];
       if (measure.joined && next?.joined && order[k + 1] === 0) {
-        items.push({ ...measureItem(order[k], k, [k, k + 1], joinMeasures(measure, next)), pickup: false, offsets: { [k + 1]: measure.duration } } as DisplayItem);
+        items.push({ ...measureItem(order[k], k, [k, k + 1], joinMeasures(measure, next)), pickup: false, offsets: { [k + 1]: lengthOf(measure) } } as DisplayItem);
         k++;
       } else items.push(measureItem(order[k], k, [k], measure));
     }

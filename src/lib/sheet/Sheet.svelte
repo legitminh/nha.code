@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
-  import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, type SheetNote, type StackedStream, type StreamLayout } from './layout';
+  import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout } from './layout';
   import type { Song } from './types';
   import { octaveLineColor } from '../colors';
 
@@ -114,7 +114,7 @@
     const runs: [number, number][] = [];
     let x = 0;
     for (const measure of stream.measures) {
-      const end = x + measure.frames * CELL;
+      const end = x + widthOf(measure) * CELL;
       if (!measure.section) {
         const last = runs.at(-1);
         if (last && last[1] === x) last[1] = end;
@@ -127,8 +127,11 @@
 
   function offsets(stream: StreamLayout) {
     let x = 0;
-    return stream.measures.map((measure) => { const start = x; x += measure.frames * CELL; return start; });
+    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * CELL; return start; });
   }
+
+  /** A stream's width in px. */
+  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * CELL;
 </script>
 
 <section class="sheet-screen" aria-label="Sheet">
@@ -152,7 +155,7 @@
           <!-- One system: markings, then a stream or a mega stream of both hands. Paging never splits it. -->
           <div class="sheet-stream-box" class:hands={system.hands.length > 1} class:inverted data-system={index} use:must_view>
           {#if marked.texts.length || marked.hairpins.length}
-            <svg class="sheet-marks" width={top.frames * CELL} height={ROW * marked.rows} viewBox={`0 0 ${top.frames * CELL} ${ROW * marked.rows}`}
+            <svg class="sheet-marks" width={streamWidth(top)} height={ROW * marked.rows} viewBox={`0 0 ${streamWidth(top)} ${ROW * marked.rows}`}
               role="img" aria-label="Markings">
               {#each marked.texts as mark}
                 <text class="sheet-mark" data-row={mark.row} x={mark.frame * CELL} y={mark.row * ROW + ROW / 2}
@@ -182,8 +185,8 @@
           {/if}
           {#snippet pedalStream()}
             {@const h = ROW * .6}
-            <svg class="sheet-pedal" data-position={pedalPosition} width={top.frames * CELL} height={h}
-              viewBox={`0 0 ${top.frames * CELL} ${h}`} role="img" aria-label="Sustain pedal">
+            <svg class="sheet-pedal" data-position={pedalPosition} width={streamWidth(top)} height={h}
+              viewBox={`0 0 ${streamWidth(top)} ${h}`} role="img" aria-label="Sustain pedal">
               {#each pedals[index] as span}
                 {@const x1 = span.from * CELL + 1}
                 {@const x2 = span.to * CELL - 1}
@@ -215,13 +218,14 @@
           {/if}
           {#if top.measures.some((measure) => measure.deleted.length)}
             <!-- Deleted time frames of short measures: a tall cross over the whole stream for each. -->
-            <svg class="deleted-layer" width={top.frames * CELL} height="100%" aria-hidden="true">
+            <svg class="deleted-layer" width={streamWidth(top)} height="100%" aria-hidden="true">
               {#each top.measures as measure, m}
                 {#each measure.deleted as column}
-                  {@const x = offsets(top)[m] + column * CELL}
+                  {@const w = CELL * measure.unit}
+                  {@const x = offsets(top)[m] + column * w}
                   <g class="deleted-frame" data-index={measure.index} data-column={column}>
-                    <line x1={x + CELL * .15} x2={x + CELL * .85} y1="2%" y2="98%" />
-                    <line x1={x + CELL * .85} x2={x + CELL * .15} y1="2%" y2="98%" />
+                    <line x1={x + w * .15} x2={x + w * .85} y1="2%" y2="98%" />
+                    <line x1={x + w * .85} x2={x + w * .15} y1="2%" y2="98%" />
                   </g>
                 {/each}
               {/each}
@@ -241,8 +245,8 @@
           {@const xs = offsets(stream)}
           {@const stacked = stack(stream)}
           {@const height = stacked.height}
-          <svg class="sheet-stream" data-stream={index} data-hand={hand} width={stream.frames * CELL} height={height}
-            viewBox={`0 0 ${stream.frames * CELL} ${height}`} role="img"
+          <svg class="sheet-stream" data-stream={index} data-hand={hand} width={streamWidth(stream)} height={height}
+            viewBox={`0 0 ${streamWidth(stream)} ${height}`} role="img"
             aria-label={`${hand === 'both' ? '' : `${HAND_NAMES[hand]}, `}measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
             {#each originRuns(stream) as [x1, x2]}
               <line class="octave-zero" data-line="0" style:stroke={octaveLineColor(0)} {x1} {x2}
@@ -251,12 +255,12 @@
             {#each stacked.lines as line}
               {@const y = flip(line.y, height)}
               <line class="octave-line" data-octave={line.octave} data-line={line.octave} style:stroke={octaveLineColor(line.octave)} stroke-width={OCTAVE}
-                x1={line.from * CELL + 1} x2={line.to * CELL - 1} y1={y} y2={y} />
+                x1={stream.x[line.from] * CELL + 1} x2={stream.x[line.to] * CELL - 1} y1={y} y2={y} />
             {/each}
             {#each stacked.glyphs as glyph}
               <!-- Simplify octave line: a diamond for four lines, a V for two; colors go top left to bottom right. -->
-              {@const x0 = glyph.column * CELL + 1}
-              {@const x1 = (glyph.column + 1) * CELL - 1}
+              {@const x0 = stream.x[glyph.column] * CELL + 1}
+              {@const x1 = stream.x[glyph.column + 1] * CELL - 1}
               {@const cx = (x0 + x1) / 2}
               {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
               {@const top = Math.min(...ends)}
@@ -278,13 +282,14 @@
               </g>
             {/each}
             {#each stream.measures as measure, m}
+              {@const U = CELL * measure.unit}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <g class="sheet-measure" class:seekable={!!onseek} class:section={!!measure.section} data-measure={measure.number} data-index={measure.index} data-plays={measure.plays.join(' ')}
                 transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)}>
-                <rect class="measure-hit" x="0" y="0" width={measure.frames * CELL} {height} />
+                <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * CELL} {height} />
                 {#if playhead && measure.plays.includes(playhead.measure)}
-                  <rect class="playhead" x={columnAt(measure, playhead.tick + (measure.offsets?.[playhead.measure] ?? 0)) * CELL} y="0"
-                    width={CELL} {height} />
+                  <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"
+                    width={U} {height} />
                 {/if}
                 {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
                 {#if measure.repeat?.start}
@@ -296,7 +301,7 @@
                   </g>
                 {/if}
                 {#if measure.repeat?.end}
-                  {@const w = measure.frames * CELL}
+                  {@const w = widthOf(measure) * CELL}
                   <g class="repeat-sign" data-repeat="end">
                     <circle cx={w - 10} cy={height / 2 - ROW / 4} r="2" /><circle cx={w - 10} cy={height / 2 + ROW / 4} r="2" />
                     <line x1={w - 6} x2={w - 6} y1="0" y2={height} />
@@ -307,7 +312,7 @@
                   {@const spot = place(stacked, note, height)}
                   {@const y = spot.y}
                   {#if !note.tied}
-                    {@const x = note.frame * CELL + CELL / 2}
+                    {@const x = (note.frame + note.step / 2) * U}
                     {#if !note.skip}<text class="sheet-note" class:grace={note.grace} data-midi={note.midi} style:fill={octaveLineColor(note.octave)} {x} {y}>{note.digit}</text>{/if}
                     {#if articulations && (note.art.length || note.grace)}
                       {@const marks = [...(note.grace ? ['grace'] : []), ...note.art.filter((a) => a !== 'arpeggio')]}
@@ -343,9 +348,11 @@
                       </g>
                     {/if}
                   {/if}
-                  {#each { length: note.frames - (note.tied ? 0 : 1) } as _, i}
-                    {@const frame = note.frame + (note.tied ? 0 : 1) + i}
-                    <line class="hold" style:stroke={octaveLineColor(note.octave)} x1={frame * CELL + CELL / 5} x2={(frame + 1) * CELL - CELL / 5} y1={y} y2={y} />
+                  <!-- One dash per further cell of the note's own line. -->
+                  {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
+                    {@const x0 = (note.frame + ((note.tied ? 0 : 1) + i) * note.step) * U}
+                    {@const w = note.step * U}
+                    <line class="hold" style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
                   {/each}
                 {/each}
               </g>

@@ -1,0 +1,518 @@
+import { DEFAULT_F, lcm, noteResolution, type Hand, type Song, type SongMeasure, type SongNote } from '../sheet/types.ts';
+
+/**
+ * The editor's model of a project: measures of cells, written like nha.code notation.
+ *
+ * Each measure has one stream per hand (the left hand only in a dual-stream project), and
+ * each stream is a stack of lines (levels), lowest first. A line is split into cells of its
+ * own resolution (the measure's unless the line sets one), so a triplet line and a
+ * quintuplet line stay 3 and 5 cells. A cell holds the start of a note, a hold (`-`, the
+ * note before it on the same line continues), or nothing.
+ *
+ * Octave invariant: at any moment, a higher line sounds a higher pitch than every line below
+ * it. Writing a note that would break it moves the note by octaves until it holds.
+ */
+
+export type Cell = { midi: number; art?: SongNote['art'] } | 'hold' | null;
+export type Line = { resolution?: number; cells: Cell[] };
+export type Stream = { lines: Line[] };
+export type EditorMeasure = {
+  resolution: number;
+  f?: number;
+  streams: Record<Hand, Stream>;
+  /** Parts of an imported measure the editor keeps but does not edit (markings, pedals, grace notes…). */
+  extra?: Partial<Omit<SongMeasure, 'number' | 'resolution' | 'f' | 'notes' | 'levels'>> & { graces?: SongNote[] };
+};
+export type Project = { title: string; dual: boolean; measures: EditorMeasure[] };
+export type Cursor = { measure: number; hand: Hand; line: number; cell: number };
+export type Mode = 'insert' | 'normal';
+
+export const DEFAULT_RESOLUTION = 4;
+export const DEFAULT_OCTAVE = 4;
+export const MIN_OCTAVE = 0;
+export const MAX_OCTAVE = 8;
+const A0 = 21;
+const MAX_MIDI = 21 + 12 * 9 - 1;
+const EPSILON = 1e-9;
+
+const emptyLine = (cells: number, resolution?: number): Line => ({ ...(resolution ? { resolution } : {}), cells: Array(cells).fill(null) });
+const emptyStream = (cells: number): Stream => ({ lines: [emptyLine(cells)] });
+export const emptyMeasure = (resolution = DEFAULT_RESOLUTION, f?: number): EditorMeasure =>
+  ({ resolution, ...(f !== undefined ? { f } : {}), streams: { right: emptyStream(resolution), left: emptyStream(resolution) } });
+
+/** A new project: one measure at the default resolution and speed. */
+export const newProject = (title = 'untitled'): Project => ({ title, dual: false, measures: [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F)] });
+
+export const lineResolution = (measure: EditorMeasure, line: Line) => line.resolution ?? measure.resolution;
+export const pitchOf = (octave: number, digit: number) => A0 + 12 * octave + digit;
+export const octaveOfMidi = (midi: number) => Math.max(0, Math.floor((midi - A0) / 12));
+
+/** A note on a line, as fractions of the measure; `midi` undefined for a hold with no note before it in the measure. */
+type Segment = { start: number; end: number; midi?: number; art?: SongNote['art'] };
+
+function segments(line: Line, resolution: number): Segment[] {
+  const out: Segment[] = [];
+  line.cells.forEach((cell, i) => {
+    const start = i / resolution;
+    const end = (i + 1) / resolution;
+    if (cell === 'hold') {
+      const last = out.at(-1);
+      if (last && Math.abs(last.end - start) < EPSILON) last.end = end;
+      else out.push({ start, end });
+    } else if (cell) out.push({ start, end, midi: cell.midi, ...(cell.art ? { art: cell.art } : {}) });
+  });
+  return out;
+}
+
+/** Puts segments back on a line of `resolution` cells; later segments do not overwrite earlier ones. */
+function place(items: Segment[], resolution: number): Cell[] {
+  const cells: Cell[] = Array(resolution).fill(null);
+  for (const item of items) {
+    const first = Math.min(resolution - 1, Math.round(item.start * resolution + EPSILON));
+    const last = Math.max(first + 1, Math.min(resolution, Math.round(item.end * resolution + EPSILON)));
+    if (cells[first] !== null) continue;
+    cells[first] = item.midi === undefined ? 'hold' : { midi: item.midi, ...(item.art ? { art: item.art } : {}) };
+    for (let c = first + 1; c < last && cells[c] === null; c++) cells[c] = 'hold';
+  }
+  return cells;
+}
+
+export class Editor {
+  project: Project;
+  cursor: Cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+  mode: Mode = 'insert';
+  octave = DEFAULT_OCTAVE;
+  /** `o` was pressed: the next digit sets the octave. */
+  pendingOctave = false;
+  /** A short note about the last command (why it did nothing, what it changed). */
+  message = '';
+
+  constructor(project: Project = newProject()) {
+    this.project = project;
+  }
+
+  // ── Reading ──────────────────────────────────────────────────────────────
+
+  measure(index = this.cursor.measure) { return this.project.measures[index]; }
+  stream(index = this.cursor.measure, hand = this.cursor.hand) { return this.measure(index).streams[hand]; }
+  line(cursor = this.cursor) { return this.stream(cursor.measure, cursor.hand).lines[cursor.line]; }
+  resolutionOf(cursor = this.cursor) { return lineResolution(this.measure(cursor.measure), this.line(cursor)); }
+  cellValue(cursor = this.cursor): Cell { return this.line(cursor).cells[cursor.cell] ?? null; }
+  /** Where the cursor's cell starts and ends, as fractions of the measure. */
+  span(cursor = this.cursor): [number, number] {
+    const r = this.resolutionOf(cursor);
+    return [cursor.cell / r, (cursor.cell + 1) / r];
+  }
+
+  /**
+   * The pitch sounding on a line at a moment (fraction of the measure): the note starting in
+   * the cell there, or the note a hold continues, back across barlines on the same line.
+   */
+  pitchAt(measure: number, hand: Hand, line: number, at: number): number | undefined {
+    let m = measure;
+    let target = this.stream(m, hand).lines[line];
+    if (!target) return undefined;
+    let r = lineResolution(this.measure(m), target);
+    let c = Math.min(r - 1, Math.floor(at * r + EPSILON));
+    for (let guard = 0; guard < 10000; guard++) {
+      const cell = target.cells[c];
+      if (cell === null || cell === undefined) return undefined;
+      if (cell !== 'hold') return cell.midi;
+      if (c > 0) { c--; continue; }
+      // A hold at the start of a measure continues the same line of the measure before.
+      m--;
+      if (m < 0) return undefined;
+      target = this.stream(m, hand).lines[line];
+      if (!target) return undefined;
+      r = lineResolution(this.measure(m), target);
+      c = r - 1;
+    }
+    return undefined;
+  }
+
+  /** The highest pitch on lines below `line`, and the lowest above it, sounding in [from, to). */
+  bounds(cursor = this.cursor, [from, to] = this.span(cursor)) {
+    const lines = this.stream(cursor.measure, cursor.hand).lines;
+    let lower: number | undefined;
+    let upper: number | undefined;
+    lines.forEach((other, j) => {
+      if (j === cursor.line) return;
+      const r = lineResolution(this.measure(cursor.measure), other);
+      const first = Math.floor(from * r + EPSILON);
+      const end = Math.max(first + 1, Math.ceil(to * r - EPSILON));
+      for (let c = first; c < end; c++) {
+        const pitch = this.pitchAt(cursor.measure, cursor.hand, j, c / r);
+        if (pitch === undefined) continue;
+        if (j < cursor.line) lower = Math.max(lower ?? -Infinity, pitch);
+        else upper = Math.min(upper ?? Infinity, pitch);
+      }
+    });
+    return { lower, upper };
+  }
+
+  /** The pitch a key writes here: moved by octaves until it sits above every lower line and, if it can, below every higher one. */
+  fit(midi: number, cursor = this.cursor) {
+    const { lower, upper } = this.bounds(cursor);
+    let pitch = midi;
+    while (lower !== undefined && pitch <= lower) pitch += 12;
+    while (upper !== undefined && pitch >= upper && pitch - 12 >= A0 && (lower === undefined || pitch - 12 > lower)) pitch -= 12;
+    while (pitch > MAX_MIDI) pitch -= 12;
+    return pitch;
+  }
+
+  // ── Writing (insert mode) ────────────────────────────────────────────────
+
+  /** A digit key, 0–b (0–11): sets the octave after `o`, otherwise writes that note in the current octave. */
+  digit(value: number) {
+    if (this.pendingOctave) {
+      this.pendingOctave = false;
+      if (value > MAX_OCTAVE) { this.message = `no octave ${value.toString(16)}`; return; }
+      this.octave = value;
+      this.message = `octave ${value}`;
+      return;
+    }
+    this.write(pitchOf(this.octave, value));
+  }
+
+  /** Writes a note at the cursor (from a digit, or a piano key) and moves to the next cell. */
+  write(midi: number) {
+    const pitch = this.fit(midi);
+    this.line().cells[this.cursor.cell] = { midi: pitch };
+    this.message = pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
+    this.advance();
+    return pitch;
+  }
+
+  /** A piano key: its own octave becomes the current octave, then it is written. */
+  writeKey(midi: number) {
+    this.octave = octaveOfMidi(midi);
+    this.pendingOctave = false;
+    return this.write(midi);
+  }
+
+  /** `-`: the note before continues through this cell. */
+  hold() {
+    this.line().cells[this.cursor.cell] = 'hold';
+    this.message = '';
+    this.advance();
+  }
+
+  /** Space: an empty cell (a rest on this line). */
+  rest() {
+    this.line().cells[this.cursor.cell] = null;
+    this.message = '';
+    this.advance();
+  }
+
+  /** Backspace: clear the cell before the cursor and move onto it. */
+  backspace() {
+    if (!this.step(-1, false)) return;
+    this.line().cells[this.cursor.cell] = null;
+  }
+
+  /** x: clear the cell under the cursor. */
+  clear() {
+    this.line().cells[this.cursor.cell] = null;
+  }
+
+  /** `o`: the next digit sets the octave (o 5 4 = octave 5, then write 4). */
+  octavePrefix() {
+    this.pendingOctave = true;
+    this.message = 'octave: type 0–8';
+  }
+
+  /** j / k: the current octave down or up one. */
+  shiftOctave(by: number) {
+    this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
+    this.pendingOctave = false;
+    this.message = `octave ${this.octave}`;
+  }
+
+  /**
+   * After writing: the next cell of the line, in the next measure past the end (a new one past
+   * the last). If that cell is empty, the cursor drops to the lowest empty line there, no
+   * higher than it was: once past a stacked chord there is nothing to hover over.
+   */
+  private advance() {
+    this.step(1, true);
+    if (this.cellValue() !== null) return;
+    const lines = this.stream().lines;
+    const [at] = this.span();
+    for (let j = 0; j < this.cursor.line; j++) {
+      const r = lineResolution(this.measure(), lines[j]);
+      if (lines[j].cells[Math.floor(at * r + EPSILON)] === null) {
+        this.moveTo({ ...this.cursor, line: j, cell: Math.floor(at * r + EPSILON) });
+        return;
+      }
+    }
+  }
+
+  // ── Moving ───────────────────────────────────────────────────────────────
+
+  /** Moves the cursor one cell along its line; across barlines, and past the end makes a measure when `create`. */
+  step(by: 1 | -1, create = this.mode === 'insert') {
+    const { measure, cell } = this.cursor;
+    const r = this.resolutionOf();
+    if (cell + by >= 0 && cell + by < r) {
+      this.moveTo({ ...this.cursor, cell: cell + by });
+      return true;
+    }
+    let next = measure + by;
+    if (next < 0) return false;
+    if (next >= this.project.measures.length) {
+      if (!create) return false;
+      this.project.measures.push(emptyMeasure(this.measure(measure).resolution));
+      next = this.project.measures.length - 1;
+    }
+    const lines = this.stream(next).lines;
+    const line = Math.min(this.cursor.line, lines.length - 1);
+    const cells = lineResolution(this.measure(next), lines[line]);
+    this.moveTo({ measure: next, hand: this.cursor.hand, line, cell: by > 0 ? 0 : cells - 1 });
+    return true;
+  }
+
+  /**
+   * One line up (higher pitch, `by` = 1) or down (-1) at the same moment, within the stream.
+   * Past the top or bottom line, insert mode makes a new line there (only drawn where it is used).
+   */
+  climb(by: 1 | -1) {
+    const lines = this.stream().lines;
+    const [at] = this.span();
+    let target = this.cursor.line + by;
+    if (target < 0 || target >= lines.length) {
+      if (this.mode !== 'insert') return false;
+      const cells = this.measure().resolution;
+      if (target < 0) { lines.unshift(emptyLine(cells)); target = 0; this.cursor = { ...this.cursor, line: this.cursor.line + 1 }; }
+      else lines.push(emptyLine(cells));
+    }
+    const r = lineResolution(this.measure(), lines[target]);
+    this.moveTo({ ...this.cursor, line: target, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    return true;
+  }
+
+  /** Jump to a measure (numbered from 1) and optionally a line of it (from 0). */
+  jump(number: number, line?: number) {
+    const measure = Math.max(0, Math.min(this.project.measures.length - 1, Math.round(number) - 1));
+    const lines = this.stream(measure).lines;
+    const target = Math.max(0, Math.min(lines.length - 1, line ?? Math.min(this.cursor.line, lines.length - 1)));
+    this.moveTo({ ...this.cursor, measure, line: target, cell: 0 });
+  }
+
+  /** Normal mode: switch between the right and left hand's streams of a dual-stream project. */
+  switchStream() {
+    if (!this.project.dual) { this.message = 'one stream: h adds the left hand'; return; }
+    const hand: Hand = this.cursor.hand === 'right' ? 'left' : 'right';
+    const lines = this.stream(this.cursor.measure, hand).lines;
+    const line = Math.min(this.cursor.line, lines.length - 1);
+    const [at] = this.span();
+    const r = lineResolution(this.measure(), lines[line]);
+    this.moveTo({ measure: this.cursor.measure, hand, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    this.message = `${hand} hand`;
+  }
+
+  /** Normal mode: add or remove the left hand's stream (only when it is empty). */
+  toggleDual() {
+    if (!this.project.dual) {
+      this.project.dual = true;
+      this.message = 'two streams: s switches';
+      return;
+    }
+    const used = this.project.measures.some((measure) => measure.streams.left.lines.some((line) => line.cells.some((cell) => cell !== null)));
+    if (used) { this.message = 'the left hand has notes: clear them first'; return; }
+    this.project.dual = false;
+    if (this.cursor.hand === 'left') this.moveTo({ ...this.cursor, hand: 'right', line: 0, cell: 0 });
+    this.message = 'one stream';
+  }
+
+  /** Moves the cursor and removes lines it left behind that hold nothing. */
+  moveTo(cursor: Cursor) {
+    const before = this.cursor;
+    this.cursor = cursor;
+    this.prune(before.measure, before.hand);
+    if (before.measure !== cursor.measure || before.hand !== cursor.hand) this.prune(cursor.measure, cursor.hand);
+  }
+
+  private prune(measure: number, hand: Hand) {
+    const lines = this.project.measures[measure]?.streams[hand].lines;
+    if (!lines) return;
+    for (let j = lines.length - 1; j >= 0 && lines.length > 1; j--) {
+      const here = this.cursor.measure === measure && this.cursor.hand === hand;
+      if (here && j === this.cursor.line) continue;
+      if (lines[j].cells.some((cell) => cell !== null)) continue;
+      lines.splice(j, 1);
+      if (here && j < this.cursor.line) this.cursor = { ...this.cursor, line: this.cursor.line - 1 };
+    }
+  }
+
+  // ── Configuring (normal mode) ────────────────────────────────────────────
+
+  /** A measure's resolution: lines that follow it are re-cut, their notes kept at the nearest cell. */
+  setMeasureResolution(resolution: number, index = this.cursor.measure) {
+    const r = Math.max(1, Math.round(resolution));
+    const measure = this.measure(index);
+    const [at] = this.span();
+    for (const stream of Object.values(measure.streams)) {
+      for (const line of stream.lines) {
+        if (line.resolution !== undefined) continue;
+        line.cells = place(segments(line, measure.resolution), r);
+      }
+    }
+    measure.resolution = r;
+    this.recut(index, at);
+    this.message = `measure ${index + 1}: resolution ${r}`;
+  }
+
+  /** A line's own resolution (independent of the measure's); setting the measure's value makes it follow the measure again. */
+  setLineResolution(resolution: number) {
+    const r = Math.max(1, Math.round(resolution));
+    const measure = this.measure();
+    const line = this.line();
+    const [at] = this.span();
+    line.cells = place(segments(line, lineResolution(measure, line)), r);
+    if (r === measure.resolution) delete line.resolution;
+    else line.resolution = r;
+    this.recut(this.cursor.measure, at);
+    this.message = `line ${this.cursor.line}: resolution ${r}`;
+  }
+
+  private recut(index: number, at: number) {
+    if (this.cursor.measure !== index) return;
+    const r = this.resolutionOf();
+    this.cursor = { ...this.cursor, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) };
+  }
+
+  /** The measure frequency (measures per second) from this measure on. */
+  setF(f: number) {
+    if (!(f > 0)) return;
+    this.measure().f = f;
+    this.message = `measure ${this.cursor.measure + 1}: f=${f}`;
+  }
+
+  /** The f in effect at a measure: its own, or the last one set before it. */
+  fAt(index = this.cursor.measure) {
+    for (let m = index; m >= 0; m--) if (this.project.measures[m].f !== undefined) return this.project.measures[m].f!;
+    return DEFAULT_F;
+  }
+
+  addMeasure() {
+    const at = this.cursor.measure + 1;
+    this.project.measures.splice(at, 0, emptyMeasure(this.measure().resolution));
+    this.moveTo({ ...this.cursor, measure: at, line: 0, cell: 0 });
+    this.message = `added measure ${at + 1}`;
+  }
+
+  deleteMeasure() {
+    if (this.project.measures.length === 1) { this.message = 'a project keeps one measure'; return; }
+    const index = this.cursor.measure;
+    const [removed] = this.project.measures.splice(index, 1);
+    // Keep the speed going: a deleted f moves to the next measure unless it sets its own.
+    const next = this.project.measures[index];
+    if (removed.f !== undefined && next && next.f === undefined) next.f = removed.f;
+    const measure = Math.min(index, this.project.measures.length - 1);
+    this.cursor = { ...this.cursor, measure, line: 0, cell: 0 };
+    this.message = `deleted measure ${index + 1}`;
+  }
+
+  /** Insert or normal mode. An empty line under the cursor stays (normal mode can set its resolution) until the cursor leaves it. */
+  setMode(mode: Mode) {
+    this.mode = mode;
+    this.pendingOctave = false;
+    this.message = '';
+  }
+}
+
+// ── Song format ───────────────────────────────────────────────────────────
+
+/** The project as a song (version 2): what the sheet shows, playback plays and export saves. */
+export function toSong(project: Project, id = 'editor'): Song {
+  const editor = new Editor(project);
+  const measures = project.measures.map((measure, m): SongMeasure => {
+    const notes: SongNote[] = [];
+    const levels: Partial<Record<Hand, number[]>> = {};
+    const hands: Hand[] = project.dual ? ['right', 'left'] : ['right'];
+    for (const hand of hands) {
+      const lines = measure.streams[hand].lines;
+      if (lines.some((line) => line.resolution !== undefined)) levels[hand] = lines.map((line) => line.resolution ?? 0);
+      lines.forEach((line, level) => {
+        line.cells.forEach((cell, i) => {
+          if (cell === null || (cell === 'hold' && i > 0)) return;
+          let len = 1;
+          while (line.cells[i + len] === 'hold') len++;
+          const head = cell === 'hold'
+            ? m > 0 ? editor.pitchAt(m - 1, hand, level, 1 - EPSILON) : undefined
+            : cell.midi;
+          if (head === undefined) return;
+          notes.push({ at: i, len, midi: head, ...(cell === 'hold' ? { tied: true } : {}), ...(hand === 'left' ? { hand: 'left' as const } : {}),
+            ...(level ? { level } : {}), ...(cell !== 'hold' && cell.art ? { art: cell.art } : {}) });
+        });
+      });
+    }
+    const { graces = [], ...extra } = measure.extra ?? {};
+    const out: SongMeasure = {
+      number: String(m + 1), resolution: measure.resolution, ...(measure.f !== undefined ? { f: measure.f } : {}),
+      ...extra, ...(Object.keys(levels).length ? { levels } : {}), notes: [],
+    };
+    // In time order, then by pitch.
+    const when = (note: SongNote) => note.at / noteResolution(out, note);
+    out.notes = [...graces, ...notes].sort((a, b) => when(a) - when(b) || a.midi - b.midi);
+    return out;
+  });
+  return { version: 2, id, title: project.title, composer: '', measures };
+}
+
+/**
+ * A song as a project. Notes keep their `level` (line) when they have one; otherwise each
+ * hand's notes are stacked into lines by pitch, keeping the octave invariant.
+ */
+export function fromSong(song: Song): Project {
+  const dual = song.measures.some((measure) => measure.notes.some((note) => note.hand === 'left' && !note.grace));
+  const measures = song.measures.map((source): EditorMeasure => {
+    const measure = emptyMeasure(source.resolution, source.f);
+    const { number: _n, resolution: _r, f: _f, notes: _notes, levels: _levels, ...rest } = source;
+    const graces = source.notes.filter((note) => note.grace);
+    if (Object.keys(rest).length || graces.length) measure.extra = { ...rest, ...(graces.length ? { graces } : {}) };
+    for (const hand of ['right', 'left'] as Hand[]) {
+      const notes = source.notes.filter((note) => !note.grace && (note.hand ?? 'right') === hand);
+      const resolutions = source.levels?.[hand] ?? [];
+      const placed: { level: number; start: number; end: number; note: SongNote }[] = [];
+      for (const note of [...notes].sort((a, b) => a.midi - b.midi)) {
+        const r = noteResolution(source, note);
+        const start = note.at / r;
+        const end = (note.at + Math.max(1, note.len)) / r;
+        let level = note.level;
+        if (level === undefined) {
+          level = 0;
+          for (const other of placed) if (other.start < end - EPSILON && start < other.end - EPSILON) level = Math.max(level, other.level + 1);
+        }
+        placed.push({ level, start, end, note });
+      }
+      const count = Math.max(1, resolutions.length, ...placed.map((item) => item.level + 1));
+      measure.streams[hand].lines = Array.from({ length: count }, (_, level) => {
+        const own = resolutions[level] || undefined;
+        const r = own ?? source.resolution;
+        const items = placed.filter((item) => item.level === level).sort((a, b) => a.start - b.start)
+          .map(({ start, end, note }): Segment => ({ start, end, ...(note.tied ? {} : { midi: note.midi }), ...(note.art ? { art: note.art } : {}) }));
+        return { ...(own ? { resolution: own } : {}), cells: place(items, r) };
+      });
+    }
+    return measure;
+  });
+  return { title: song.title, dual, measures: measures.length ? measures : [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F)] };
+}
+
+/** Reads an exported project (or any song file) back, or throws with a reason. */
+export function parseProject(text: string): Project {
+  const data: unknown = JSON.parse(text);
+  const song = data as Song;
+  if (!song || typeof song !== 'object' || song.version !== 2 || !Array.isArray(song.measures)) {
+    throw new Error('not a measure-centric song (version 2) file');
+  }
+  for (const measure of song.measures) {
+    if (!(Number.isInteger(measure.resolution) && measure.resolution > 0) || !Array.isArray(measure.notes)) throw new Error('a measure has no resolution or notes');
+  }
+  return fromSong(song);
+}
+
+/** The grid the sheet draws a measure on (see onGrid): the least common multiple of its lines' resolutions. */
+export const gridOf = (measure: EditorMeasure) =>
+  Object.values(measure.streams).flatMap((stream) => stream.lines).reduce((grid, line) => lcm(grid, lineResolution(measure, line)), measure.resolution);

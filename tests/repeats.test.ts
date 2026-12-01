@@ -6,7 +6,7 @@ import { Timeline } from '../src/lib/sheet/timeline.ts';
 import type { Song, SongMeasure } from '../src/lib/sheet/types.ts';
 
 const furElise: Song = JSON.parse(readFileSync(new URL('../src/songs/fur-elise.json', import.meta.url), 'utf8'));
-const bar = (extra: Partial<SongMeasure> = {}): SongMeasure => ({ number: '', duration: 4, resolution: 1, notes: [], ...extra });
+const bar = (extra: Partial<SongMeasure> = {}): SongMeasure => ({ number: '', resolution: 4, notes: [], ...extra });
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 test('Für Elise plays its repeats: 0–8, 0–7, 9–23, 10–22, 24 on', () => {
@@ -65,12 +65,13 @@ test('Expand shows the short first ending and the copied pickup as one full meas
   assert.equal(joined.kind, 'measure');
   if (joined.kind !== 'measure') return;
   assert.deepEqual(joined.plays, [8, 9]);
-  assert.equal(joined.measure.duration, 36);
-  assert.deepEqual(joined.offsets, { 9: 24 });
+  // Four cells of the first ending and the two of the pickup make one full measure of six.
+  assert.deepEqual([joined.measure.resolution, joined.measure.cells], [6, undefined]);
+  assert.deepEqual(joined.offsets, { 9: 4 / 6 });
   assert.equal(items.length, expandSong(furElise).order.length - 1);
   // The rest of the stream is unchanged: every played measure is covered once, in order.
   assert.deepEqual(items.flatMap((item) => item.plays), expandSong(furElise).order.map((_, k) => k));
   // Elsewhere the first ending keeps its deleted frames.
   const programmatic = displayItems(furElise, 'programmatic').find((item) => item.kind === 'measure' && item.source === 8);
-  assert.ok(programmatic && programmatic.kind === 'measure' && programmatic.full === 36 && programmatic.measure.duration === 24);
+  assert.ok(programmatic && programmatic.kind === 'measure' && programmatic.measure.resolution === 6 && programmatic.measure.cells === 4);
 });
