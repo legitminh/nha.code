@@ -8,7 +8,7 @@
     onchange: (settings: MetronomeSettings) => void;
   } = $props();
   const FIELDS = [
-    ['strong', 'Strong beat', 8], ['weak', 'Beat', 8], ['between', 'In-between beats', 7], ['sub', 'In-between strength', 8],
+    ['strong', 'strong beat', 8], ['weak', 'beat', 8], ['between', 'in-between beats', 7], ['sub', 'in-between strength', 8],
   ] as const;
   const set = (key: keyof MetronomeSettings) => (value: number) => onchange({ ...settings, [key]: value });
 </script>
@@ -24,8 +24,8 @@
         </div>
       {/each}
       <div class="speed-setting">
-        <span>Speed ×{(settings.speed ?? 1).toFixed(2)}</span>
-        <HorizontalSlider label="Metronome speed" value={settings.speed ?? 1} min={0.25} max={2} step={0.05}
+        <span>speed ×{(settings.speed ?? 1).toFixed(2)}</span>
+        <HorizontalSlider label="metronome speed" value={settings.speed ?? 1} min={0.25} max={2} step={0.05}
           valueText={(value) => `${value.toFixed(2)} times`} onchange={set('speed')} class="speed-slider" />
       </div>
     </div>

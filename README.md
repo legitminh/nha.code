@@ -26,27 +26,28 @@ Requires Node 22.18+ (Node 24 recommended). Open the local URL printed by Vite.
   them. Notes stop when the cursor/contact leaves, lifts, or is cancelled.
   Hovering without pressing is silent.
 - Every font size follows Keyflow's `--min-box` (glyphs at 0.8 box, one box per
-  line). **Settings → Min box** has Increase and Decrease buttons that scale it by
-  1.25, like Keyflow's zoom, between 12 and 160 px; Keyflow remembers the value.
+  line). **settings → box size** scales it with **× 0.75** and **× 1.25** buttons (whole
+  pixels, 12 to 160 px) and **reset** (48 px); Keyflow remembers the value.
 - **settings**, at the top left, is a regular Keyflow button: it opens with a click or
-  **Escape**, shown by its keypath in front. Settings has a **Keyboard pane** submenu
-  (instrument, octave range, transpose, key border width and margins), a **Sheet
+  **Escape**, shown by its keypath in front. Settings has a **keyboard pane** submenu
+  (instrument, octave range, transpose, key border width and margins), a **sheet
   pane** submenu (hands, order, lockstep scrolling, line widths), and the shared
-  min-box, Keyflow **Theme** (light, dark, sepia) and **Keypaths** controls, all built with
-  Keyflow's `SubKeyframe`, `Button`, `ThemeToggle` and interaction action.
+  box size, Keyflow **theme** (light, dark, sepia) and **keypaths** controls. Every control is a
+  Keyflow default one with its default look (`SubKeyframe` pages, `Button`, `NumberBox`,
+  `ThemeToggle`, `KeypathToggle`), and the interface text is lowercase.
 - **Keypaths** shows or hides the shortcut labels in front of every Keyflow button. The default
   follows the device (Keyflow's `keypathVisible: 'auto'`): shown on computers with a mouse and
   keyboard, hidden on phones and tablets. Once chosen here, Keyflow remembers the choice; shortcuts
   keep working while the labels are hidden.
-- **Keyboard pane → Key border** and **Margins** are number fields in min-box units:
+- **keyboard pane → key border** and **margins** are Keyflow `NumberBox`es in min-box units:
   border width 0–0.25 (default 0.04), margins 0–10 in steps of 0.25. Keys shrink
   to fit.
 - In the default
   layout, each octave runs down a column. Transposed, the twelve notes run left
   to right, and higher octaves follow in rows below. The pitches stay unchanged.
-- The octave range has two digit-only endpoint fields and uses **[start,end)**:
-  include the first octave, exclude the last. It defaults to **[0,8)**. Press
-  Enter or leave a field to apply the range immediately. **[6,8)** renders only
+- The octave range is two Keyflow `NumberBox`es, **octaves from** _a_ **to before** _b_, the range
+  **[a,b)**: include the first octave, exclude the last. It defaults to **[0,8)**. Enter applies
+  it immediately (a first octave at or past the last shows an error and keeps the keyboard). **[6,8)** renders only
   two octave columns, 6 and 7 (or two rows when transposed). Endpoints may be 0
   through 8; an invalid or empty interval leaves the previous range intact.
   Escape leaves an endpoint field; Escape/Back then returns one menu level.

@@ -47,8 +47,6 @@ main.transposed { --rows: 8; --columns: 12; }
    whole items wrap onto the next row instead of shrinking into each other. */
 .settings-bar > * { flex: none; }
 
-/* Toolbar buttons (settings, sheet, editor, keyboard): regular Keyflow buttons, keypath in front. */
-.view-toggle .button .content, .settings-menu > .subkeyframe-trigger .content { background: transparent; }
 /* Pane mode: the editor's tools (moved in from the editor) fill the toolbar. */
 .settings-bar > .editor-tools { flex: 1 1 auto; min-width: 0; }
 .settings-bar > .editor-tools[hidden] { display: none; }
@@ -81,32 +79,13 @@ main.transposed { --rows: 8; --columns: 12; }
 .sheet-view, .editor-view { overflow: hidden; }
 .song-select { position: relative; }
 .song-select > .subkeyframe-trigger { white-space: nowrap; }
-.song-select > .subkeyframe-trigger .content { background: transparent; }
 .song-screen { display: flex; flex-direction: column; gap: .5rem; max-width: calc(var(--min-box) * 24); }
-.song-search .text-entry, .song-search textarea {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: var(--min-box);
-  padding: 0 calc(var(--min-box) / 4);
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
-  color: var(--primary);
-  background: var(--background);
-  font: inherit;
-  text-align: left;
-  resize: none;
-}
-.song-search .text-entry .preview { color: var(--tertiary); }
+.song-search .text-entry, .song-search textarea { box-sizing: border-box; width: 100%; resize: none; }
 .song-search .editor-status { margin: 0; color: var(--tertiary); font-size: var(--text-size); line-height: var(--min-box); }
 .song-tags { display: flex; flex-wrap: wrap; gap: .5rem; }
-.song-tag button { border: 1px solid var(--primary); border-radius: .25rem; padding: 0 calc(var(--min-box) / 4); }
-.song-tag.on .button .content, .song-tag.on .button .content.content { color: var(--background); background: var(--primary); }
 .song-count { margin: 0; color: var(--tertiary); }
 .song-results { display: flex; flex-direction: column; gap: .25rem; margin: 0; padding: 0; list-style: none; }
-.song-results button { display: block; width: 100%; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); text-align: left; }
-.song-results li.current button { border-width: 3px; }
+.song-results button { width: 100%; text-align: start; }
 .song-results .content { display: flex; flex-wrap: wrap; column-gap: 1ch; }
 .song-meta { color: var(--tertiary); }
 
@@ -115,51 +94,13 @@ main.transposed { --rows: 8; --columns: 12; }
 /* Every menu (settings, song, playback, metronome, export) is a Keyflow overlay page.
    Keyflow moves it to <body>, so it is styled by .subkeyframe-overlay, not its trigger's class. */
 .subkeyframe-overlay > .subkeyframe-panel {
-  box-sizing: border-box;
-  padding: 1rem;
   color: var(--primary);
   background: var(--background);
   font: var(--text-size) / var(--min-box) var(--font-mono);
 }
-.subkeyframe-overlay .subkeyframe-panel button { font-size: var(--text-size); line-height: var(--min-box); text-align: left; }
-.instrument-select > button,
-.subkeyframe-overlay .subkeyframe-items button,
-.subkeyframe-overlay .subkeyframe-back { display: block; width: 100%; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
-.settings-menu .button .content, .settings-menu .button .pending_route,
-.subkeyframe-overlay .button .content, .subkeyframe-overlay .button .pending_route { background: var(--background); }
-.subkeyframe-overlay .subkeyframe-panel .route { margin-right: .5rem; }
-.octave-range .keyflow-textbox { margin: .25rem 0 0; }
-.min-box-setting { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; margin-top: .25rem; }
-.min-box-setting > span { flex-basis: 100%; }
-.margin-menu > button { display: block; width: 100%; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
-.box-input { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; min-width: 0; }
+/* A setting with its value: a label, then Keyflow controls, wrapping as a stream. */
+.setting-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; }
 .box-input > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.box-input > input {
-  box-sizing: border-box;
-  flex: 0 1 calc(var(--min-box) * 3.5);
-  min-width: 0;
-  height: var(--min-box);
-  padding: 0 calc(var(--min-box) / 4);
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
-  color: var(--primary);
-  background: var(--background);
-  font: inherit;
-}
-.min-box-setting > button { flex: 1; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
-.range-endpoints { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
-.range-endpoints input {
-  box-sizing: border-box;
-  min-width: 0;
-  width: calc(var(--min-box) * 2.5);
-  padding: 0 calc(var(--min-box) / 4);
-  height: var(--min-box);
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
-  color: var(--primary);
-  background: var(--background);
-  font: inherit;
-}
 .range-error { margin: .25rem 0 0; font-size: var(--text-size); line-height: var(--min-box); }
 
 main .piano-matrix.keyflow-keyboard {
@@ -203,24 +144,19 @@ main .piano-matrix.keyflow-keyboard {
 }
 
 
-.theme-setting, .keypath-setting { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
-.theme-setting button, .keypath-setting button { flex: 1; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 
 /* Toolbar menus (playback, metronome, export): a text trigger that opens an overlay page. */
 .toolbar-menu { position: relative; }
 .toolbar-menu > .subkeyframe-trigger { white-space: nowrap; }
-.toolbar-menu > .subkeyframe-trigger .content { background: transparent; }
 .metronome-settings { display: flex; flex-direction: column; gap: .25rem; }
 .metronome-row { display: flex; align-items: center; gap: .5rem; }
 .metronome-row > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metronome-settings .metronome-field { display: flex; flex: 0 0 calc(var(--min-box) * 2.5); }
-.metronome-settings .metronome-field button { border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 .export-settings { display: flex; flex-direction: column; gap: .25rem; }
 .export-row { display: flex; align-items: center; gap: .5rem; }
 .export-row > span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .export-heading { margin-top: .5rem; }
 .export-summary { margin: .5rem 0 0; }
 .export-settings .export-field { display: flex; flex: 0 0 calc(var(--min-box) * 2.5); }
-.export-settings .export-field button { border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 .speed-setting { display: flex; flex-direction: column; gap: .25rem; margin-top: .5rem; }
 .speed-setting .speed-slider { width: 100%; }

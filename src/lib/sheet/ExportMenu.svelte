@@ -22,7 +22,7 @@
   async function run() {
     busy = true;
     error = '';
-    try { await exportPdf(settings); } catch (cause) { error = cause instanceof Error ? cause.message : 'Could not export the sheet.'; }
+    try { await exportPdf(settings); } catch (cause) { error = cause instanceof Error ? cause.message : 'could not export the sheet'; }
     finally { busy = false; }
   }
 </script>
@@ -32,18 +32,18 @@
   {#snippet children()}
     {@const preview = previewPdf(settings)}
     <div class="export-settings">
-      <div class="export-row" data-field="format"><span>Format</span><span class="export-value">PDF</span></div>
-      <div class="export-row" data-field="paper"><span>Paper</span><span class="export-value">A4 {A4.width}×{A4.height} mm</span></div>
+      <div class="export-row" data-field="format"><span>format</span><span class="export-value">PDF</span></div>
+      <div class="export-row" data-field="paper"><span>paper</span><span class="export-value">A4 {A4.width}×{A4.height} mm</span></div>
       <div class="export-row" data-field="scale">
-        <span>Scaling %</span>
-        <NumberBox label="Scaling" value={settings.scale ?? percent(preview?.scale ?? 1)} min={PDF_SCALE_MIN} max={PDF_SCALE_MAX} step={0.1} digits={1}
+        <span>scaling %</span>
+        <NumberBox label="scaling" value={settings.scale ?? percent(preview?.scale ?? 1)} min={PDF_SCALE_MIN} max={PDF_SCALE_MAX} step={0.1} digits={1}
           onchange={(value) => setScale(value)} class="export-field" />
       </div>
-      <Button on_close={() => setScale(null)}>{settings.scale === null ? '✓ ' : ''}Auto scaling</Button>
-      <span class="export-heading">Margins (mm)</span>
+      <Button on_close={() => setScale(null)}>auto scaling{settings.scale === null ? ' ✓' : ''}</Button>
+      <span class="export-heading">margins (mm)</span>
       {#each PDF_SIDES as side}
         <div class="export-row" data-field={`margin-${side}`}>
-          <span>{side[0].toUpperCase() + side.slice(1)}</span>
+          <span>{side}</span>
           <NumberBox label={`${side} margin`} value={settings.margins[side]} min={PDF_MARGIN_MIN} max={PDF_MARGIN_MAX} step={0.1} digits={1}
             onchange={setMargin(side)} class="export-field" />
         </div>
@@ -53,7 +53,7 @@
           {preview.pages.length} {preview.pages.length === 1 ? 'page' : 'pages'} at {percent(preview.scale)}%{#if preview.reduced}, lowered so every line fits on a page{/if}
         </p>
       {/if}
-      <Button on_close={run} disabled={busy || !preview?.pages.length}>{busy ? 'Exporting…' : 'Export PDF'}</Button>
+      <Button on_close={run} disabled={busy || !preview?.pages.length}>{busy ? 'exporting…' : 'export pdf'}</Button>
       {#if error}<p class="range-error" role="alert">{error}</p>{/if}
     </div>
   {/snippet}

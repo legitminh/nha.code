@@ -431,12 +431,12 @@
         <StaticButton keys="p" on_close={togglePlay}>{playing ? 'pause' : 'play'}</StaticButton>
         <SubKeyframe label="playback" enterTrigger="y" class="toolbar-menu editor-playback">
           {#snippet children(menu)}
-            <span>Start from</span>
+            <span>start from</span>
             <Button on_close={() => { setPlayFrom('cursor'); menu.exit(); }}>cursor{playFrom === 'cursor' ? ' ✓' : ''}</Button>
             <Button on_close={() => { setPlayFrom('start'); menu.exit(); }}>beginning{playFrom === 'start' ? ' ✓' : ''}</Button>
             <div class="speed-setting">
-              <span>Speed ×{playSpeed.toFixed(2)}</span>
-              <HorizontalSlider label="Playback speed" value={playSpeed} min={0.25} max={2} step={0.05}
+              <span>speed ×{playSpeed.toFixed(2)}</span>
+              <HorizontalSlider label="playback speed" value={playSpeed} min={0.25} max={2} step={0.05}
                 valueText={(value) => `${value.toFixed(2)} times`} onchange={setPlaySpeed} class="speed-slider" />
             </div>
           {/snippet}

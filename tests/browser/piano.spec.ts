@@ -1,8 +1,15 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+/** Sets a Keyflow NumberBox in Settings: open it, type the value, Enter applies. */
+async function setNumber(page: Page, label: string, value: string) {
+  await page.locator(`[data-field="${label}"] button`).first().click();
+  const field = page.getByRole('textbox', { name: label, exact: true });
+  await field.fill(value);
+  await field.press('Enter');
+}
 // Keyboard settings live in Settings → Keyboard; Escape steps out one menu level at a time.
 const keyboardMenu = (page: Page) =>
-  page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /Keyboard pane$/ }).click();
+  page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /Keyboard pane$/i }).click();
 async function closeSettings(page: Page) {
   const settings = page.getByRole('button', { name: 'settings', exact: true });
   for (let i = 0; i < 4 && await settings.getAttribute('aria-expanded') === 'true'; i++) await page.keyboard.press('Escape');
@@ -54,7 +61,7 @@ test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', a
     if (transposed) {
       await page.getByRole('button', { name: 'settings', exact: true }).click();
       await keyboardMenu(page);
-      await page.getByRole('button', { name: /Transpose display/ }).click();
+      await page.getByRole('button', { name: /Transpose display/i }).click();
       await closeSettings(page);
     }
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) {
@@ -99,7 +106,7 @@ test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', a
   await page.screenshot({ path: 'test-results/nhacode-transposed.png' });
   await page.getByRole('button', { name: 'settings', exact: true }).click();
   await keyboardMenu(page);
-  await page.getByRole('button', { name: /Transpose display/ }).click();
+  await page.getByRole('button', { name: /Transpose display/i }).click();
   await closeSettings(page);
   await page.screenshot({ path: 'test-results/nhacode-desktop.png' });
 });
@@ -114,7 +121,7 @@ test('settings transposes display while preserving pitches and releases active n
   await page.keyboard.up('Enter');
   await expect(page.getByRole('region', { name: 'settings', exact: true })).toBeVisible();
   await keyboardMenu(page);
-  await page.getByRole('button', { name: /Transpose display/ }).click();
+  await page.getByRole('button', { name: /Transpose display/i }).click();
   await expect(page.locator('.piano-row')).toHaveCount(8);
   await expect(page.locator('.piano-row').first().locator('.piano-cell')).toHaveCount(12);
   expect(await page.locator('.piano-cell').evaluateAll((cells) => cells.map((cell) => Number((cell as HTMLElement).dataset.midi))))
@@ -134,31 +141,28 @@ test('settings transposes display while preserving pitches and releases active n
   expect(await page.evaluate(() => (window as any).__audioProbe.starts.at(-1).rate)).toBeCloseTo(2 ** (8 / 12));
   await settings.click();
   await keyboardMenu(page);
-  await page.getByRole('button', { name: /Transpose display/ }).click();
+  await page.getByRole('button', { name: /Transpose display/i }).click();
   await closeSettings(page);
   await expect(page.locator('.piano-row')).toHaveCount(12);
   await expect(page.locator('.piano-row').first().locator('.piano-cell')).toHaveCount(8);
   await expect(page.getByRole('region', { name: 'settings', exact: true })).toHaveCount(0);
 });
 
-test('octave endpoint inputs filter digits and apply the playable range on Enter or blur', async ({ page, browserName }) => {
+test('octave endpoints are Keyflow number fields and apply the playable range on Enter', async ({ page, browserName }) => {
   const activate = (locator: Locator) => browserName === 'webkit' ? locator.tap() : locator.click();
   await page.keyboard.press('Escape');
   await keyboardMenu(page);
-  const lower = page.getByRole('textbox', { name: 'First octave (included)' });
-  const upper = page.getByRole('textbox', { name: 'Last octave (excluded)' });
-  await expect(lower).toHaveValue('0');
-  await expect(upper).toHaveValue('8');
-  await lower.fill('6');
-  await lower.press('Enter');
+  await expect(page.locator('[data-field="first octave"]')).toContainText('0');
+  await expect(page.locator('[data-field="last octave (excluded)"]')).toContainText('8');
+  await setNumber(page, 'first octave', '6');
   await expect(page.getByRole('main')).toHaveAttribute('data-range', '[6,8)');
   await expect(page.locator('.piano-cell')).toHaveCount(24);
   expect(await page.locator('.piano-row').first().locator('.piano-cell').evaluateAll((cells) => cells.map((cell) => cell.getAttribute('data-note'))))
     .toEqual(['6-0', '7-0']);
   expect(await page.locator('.piano-cell').evaluateAll((cells) => [...new Set(cells.map((cell) => cell.getAttribute('data-note')!.split('-')[0]))]))
     .toEqual(['6', '7']);
-  await activate(page.getByRole('region', { name: 'Keyboard pane', exact: true }).getByRole('button', { name: /back$/ }));
-  await activate(page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/ }));
+  await activate(page.getByRole('region', { name: 'keyboard pane', exact: true }).getByRole('button', { name: /back$/i }));
+  await activate(page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/i }));
   // A key needs a held press to sound; an instant click releases before audio starts.
   const key = page.locator('[data-note="7-11"] button');
   if (browserName === 'webkit') {
@@ -172,23 +176,19 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
   expect(await page.evaluate(() => (window as any).__audioProbe.starts[0].rate)).toBeCloseTo(2 ** (8 / 12));
   await page.screenshot({ path: 'test-results/nhacode-range-6-8.png' });
   await page.keyboard.press('Escape');
-  if (!(await lower.isVisible())) await keyboardMenu(page);
-  await lower.fill('a0b');
-  await expect(lower).toHaveValue('0');
-  await lower.press('Enter');
-  await upper.fill('4');
-  await upper.press('Tab');
+  if (!(await page.locator('[data-field="first octave"]').isVisible())) await keyboardMenu(page);
+  await setNumber(page, 'first octave', '0');
+  await setNumber(page, 'last octave (excluded)', '4');
   await expect(page.getByRole('main')).toHaveAttribute('data-range', '[0,4)');
   await expect(page.locator('.piano-cell')).toHaveCount(48);
-  await upper.fill('0');
-  await upper.press('Enter');
+  // A first octave at or past the last is not a range: the keyboard keeps its octaves.
+  await setNumber(page, 'first octave', '5');
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.locator('.piano-cell')).toHaveCount(48);
-  await upper.fill('8');
-  await upper.press('Enter');
-  await expect(page.locator('.piano-cell')).toHaveCount(96);
-  await lower.fill('6');
-  await activate(page.getByRole('region', { name: 'Keyboard pane', exact: true }).getByRole('button', { name: /back$/ }));
+  await setNumber(page, 'last octave (excluded)', '8');
+  await expect(page.getByRole('main')).toHaveAttribute('data-range', '[5,8)');
+  await setNumber(page, 'first octave', '6');
+  await activate(page.getByRole('region', { name: 'keyboard pane', exact: true }).getByRole('button', { name: /back$/i }));
   await expect(page.getByRole('main')).toHaveAttribute('data-range', '[6,8)');
   await expect(page.locator('.piano-cell')).toHaveCount(24);
 });
@@ -197,8 +197,8 @@ test('Keyflow instrument choices load violin, cello and flute with sustained pla
   for (const name of ['Violin', 'Cello', 'Flute', 'Grand piano']) {
     await page.keyboard.press('Escape');
     await keyboardMenu(page);
-    await page.getByRole('button', { name: /Instrument:/ }).click();
-    await page.getByRole('region', { name: /Instrument:/ }).getByRole('button', { name: new RegExp(name) }).click();
+    await page.getByRole('button', { name: /Instrument:/i }).click();
+    await page.getByRole('region', { name: /Instrument:/i }).getByRole('button', { name: new RegExp(name) }).click();
     await expect(page.getByRole('main')).toHaveAttribute('data-audio-state', 'ready');
     await closeSettings(page);
     await page.locator('[data-note="3-0"] button').focus();
@@ -282,15 +282,16 @@ test('selection policy blocks page and grid highlighting while settings text rem
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await page.keyboard.press('Escape');
   await keyboardMenu(page);
-  const text = (await page.getByText('Octave range', { exact: true }).boundingBox())!;
+  const text = (await page.getByText('octaves from', { exact: true }).boundingBox())!;
   await page.mouse.move(text.x + 1, text.y + text.height / 2);
   await page.mouse.down();
   await page.mouse.move(text.x + text.width - 1, text.y + text.height / 2, { steps: 10 });
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString().length ?? 0)).toBeGreaterThan(0);
   await page.mouse.up();
   expect((await page.evaluate(() => window.getSelection()?.toString()))!.length).toBeGreaterThan(0);
-  const lower = page.getByRole('textbox', { name: 'First octave (included)' });
-  await lower.focus();
+  // Select-all inside an open number field selects only its text.
+  await page.locator('[data-field="first octave"] button').first().click();
+  const lower = page.getByRole('textbox', { name: 'first octave', exact: true });
   await lower.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
   expect(await lower.evaluate((input) => (input as HTMLInputElement).selectionEnd! - (input as HTMLInputElement).selectionStart!)).toBe(1);
 });
@@ -324,14 +325,14 @@ test('settings is a regular Keyflow button with its keypath and nested SubKeyfra
   await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
   await keyboardMenu(page);
-  await page.getByRole('button', { name: /Instrument:/ }).click();
-  await expect(page.getByRole('region', { name: /Instrument:/ })).toBeVisible();
+  await page.getByRole('button', { name: /Instrument:/i }).click();
+  await expect(page.getByRole('region', { name: /Instrument:/i })).toBeVisible();
   await page.screenshot({ path: 'test-results/nhacode-settings.png' });
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('region', { name: /Instrument:/ })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Keyboard pane', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Instrument:/i })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'keyboard pane', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('region', { name: 'Keyboard pane', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'keyboard pane', exact: true })).toHaveCount(0);
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
@@ -339,7 +340,7 @@ test('settings is a regular Keyflow button with its keypath and nested SubKeyfra
   await settings.click();
   await page.mouse.click(1000, 10);
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/ }).click();
+  await page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/i }).click();
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 });
 
