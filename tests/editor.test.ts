@@ -277,6 +277,25 @@ test('arrows move like in a text document, skipping dashes', () => {
   assert.deepEqual([editor.cursor.cell, editor.cursor.line], [0, 1]);
 });
 
+test('- with the cursor on a note lengthens it by a timeframe, across the barline, pushing a note in the way up', () => {
+  const editor = new Editor(newProject());
+  type(editor, '. . 3 . 5');
+  editor.frameStep(-1);
+  editor.nodeStep(-1);  // on the 3
+  assert.deepEqual([editor.cursor.cell, editor.cursor.line], [2, 0]);
+  editor.lengthen();
+  assert.equal(text(editor, 0, 0), '..3-');
+  assert.equal(text(editor, 0, 1), '...5');  // the 5 moved up a line
+  editor.lengthen();
+  assert.equal(text(editor, 1, 0), '-...');  // on into the next measure
+  assert.deepEqual([editor.cursor.cell, editor.cursor.line], [2, 0]);
+  // Not on a note (the slot above it): nothing changes.
+  editor.nodeStep(1);
+  editor.lengthen();
+  assert.equal(text(editor, 0, 0), '..3-');
+  assert.equal(editor.message, '- lengthens the note under the cursor');
+});
+
 test('lines exist only where they are used: leaving an empty line removes it', () => {
   const editor = new Editor(newProject());
   type(editor, '3');

@@ -317,6 +317,33 @@ export class Editor {
     else if (!before.length) this.message = 'nothing to delete';
   }
 
+  /**
+   * `-` with the cursor on a note: the note lasts one timeframe longer (one more dash, across
+   * the barline if it ends there). A note already in the way on that line moves up a line.
+   */
+  lengthen() {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    const { measure, hand, line } = this.cursor;
+    const [at] = this.span();
+    const start = this.startsAt(measure, hand, at).find((item) => item.line === line);
+    if (!start) { this.message = '- lengthens the note under the cursor'; return; }
+    const last = this.chain(measure, hand, line, start.cell).at(-1)!;
+    let m = last.measure;
+    let c = last.cell + 1;
+    if (c >= this.stream(m, hand).lines[line].cells.length) {
+      m++;
+      c = 0;
+      while (m >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+      this.ensureLine(m, hand, line);
+    }
+    const target = this.stream(m, hand).lines[line];
+    const r = lineResolution(this.measure(m), target);
+    if (target.cells[c] !== null && !this.shiftUp(m, hand, c / r, line)) { this.message = 'no room to lengthen'; return; }
+    target.cells[c] = 'hold';
+    this.message = '';
+  }
+
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
     const touched = this.clearFrom(this.cursor);

@@ -70,6 +70,9 @@ test('digits stack a chord; a lower octave moves the cursor down; backspace dele
   await type(page, '5', 'ArrowUp', 'Backspace');
   expect(await notes(page)).toEqual(['5@74/0']);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
+  // - on the 5 lengthens it by a timeframe: one dash.
+  await type(page, '-');
+  await expect(page.locator('.editor-stream .hold')).toHaveCount(1);
 });
 
 test('the keyboard pane writes into the editor in its own octave', async ({ page }) => {

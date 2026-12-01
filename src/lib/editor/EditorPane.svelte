@@ -318,6 +318,7 @@
         <div class="editor-group">
           <StaticButton keys="enter" on_close={next}>next</StaticButton>
           <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>delete</StaticButton>
+          <StaticButton keys="-" on_close={() => run(() => editor.lengthen())}>lengthen</StaticButton>
         </div>
         <div class="editor-group" aria-label="Octave">
           <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>

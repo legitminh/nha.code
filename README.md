@@ -260,6 +260,8 @@ low to high. Dashes only draw how long a note lasts, so the cursor skips them.
   dashes, it does not move the next frame. On an empty frame Enter leaves a rest; past the
   measure's end it goes into the next measure (a new one past the last). The cursor lands above
   the notes still sounding there.
+- **-** with the cursor on a note makes it one timeframe longer (one more dash, across the
+  barline if it ends there); a note in the way on that line moves up a line.
 - **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
   with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
   (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
