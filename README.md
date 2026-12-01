@@ -257,8 +257,17 @@ Insert mode:
   line below it (3 written over 3 becomes the next octave's 3), and a note on a lower line moves
   down. After writing on an upper line, the cursor drops to the lowest empty line at the next
   cell: past a stacked chord there is nothing to hover over.
-- Keys pressed on the keyboard pane are written too, in their own octave (which becomes the
-  current octave). Each written note sounds briefly.
+- **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine
+  (`src/lib/editor/live.ts`, standalone: it takes key events in time and a clock that turns seconds
+  into cells) guesses what is being played: every note starts and ends at the nearest cell (at least
+  one cell), keys played together stack on lines like a chord, and cells take the measure's f and the
+  line's resolution. While keys are down the guess is drawn on the sheet, cells time has passed
+  filled in and the rest as a half-opaque outline, with a line at the head (how long the keys have
+  been held). Hold 5.0 and 5.b for 2.75 cells and 0 and b show filled for the first cell, two filled
+  dashes for the second and two outlined dashes for the third (2.75 rounds to 3); release, and three
+  cells of 0 and b in octave 5 are written and the cursor moves past them. Releasing the last key
+  writes; a pause between separate notes is not written (use space or the arrows for rests). The
+  played key's octave becomes the current octave. Typed digits sound briefly.
 - **Escape** switches to normal mode.
 
 Normal mode:

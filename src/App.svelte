@@ -94,8 +94,8 @@
 
   async function press(source: string, note: PianoNote) {
     if (settingsOpen || held.has(source)) return;
-    // The keyboard pane writes into the editor while it is in insert mode.
-    if (showEditor && editorPane?.writing()) editorPane.writeKey(note.midi);
+      // Holding a key plays live from the cursor (see LiveEngine): it is written on release.
+    if (showEditor && editorPane?.writing()) editorPane.liveOn(note.midi);
     held = new Map(held).set(source, note);
     try {
       await engine.unlock();
@@ -112,6 +112,8 @@
 
   function release(source: string) {
     if (!held.has(source)) return;
+    const note = held.get(source)!;
+    if (showEditor && ![...held].some(([other, item]) => other !== source && item.midi === note.midi)) editorPane?.liveOff(note.midi);
     const next = new Map(held);
     next.delete(source);
     held = next;
@@ -126,6 +128,7 @@
   }
 
   function stopAll() {
+    editorPane?.liveCancel();
     held = new Map();
     mouseDown = false;
     engine.setSustain(false);

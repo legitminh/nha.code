@@ -24,6 +24,8 @@ export type SongNote = {
   art?: Articulation[];
   /** The editor's line (vertical level) in its hand's stream; 0 when omitted. */
   level?: number;
+  /** Editor preview only (never saved): live playing has not confirmed this note's cells from this one on. */
+  pending?: number;
 };
 
 export type Articulation = 'staccato' | 'tenuto' | 'accent' | 'trill' | 'fermata' | 'arpeggio';

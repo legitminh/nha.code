@@ -32,6 +32,8 @@ export type SheetNote = {
   level?: number;
   /** The editor's cursor placeholder: an empty cell with room for a digit. */
   cursor?: boolean;
+  /** Live playing preview: the note's own cells from this one on are not confirmed yet. */
+  pending?: number;
 };
 
 export type MeasureLayout = {
@@ -175,7 +177,8 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'r
     }
     const octave = octaveOf(note.midi);
     placed.push({ octave, digit: digitOf(note.midi), frame: start, frames: end - start, step: note.grace ? 1 : note.step, tied: !!note.tied,
-      grace: !!note.grace, skip: false, midi: note.midi, art: note.art ?? [], ...(note.level !== undefined ? { level: note.level } : {}) });
+      grace: !!note.grace, skip: false, midi: note.midi, art: note.art ?? [], ...(note.level !== undefined ? { level: note.level } : {}),
+      ...(note.pending !== undefined ? { pending: note.pending } : {}) });
     for (let c = start; c < end; c++) reach[c] = Math.max(reach[c], octave);
   }
 
