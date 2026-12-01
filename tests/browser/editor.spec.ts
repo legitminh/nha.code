@@ -109,7 +109,7 @@ test('normal mode: line resolution, measure frequency, two streams, export and r
   await type(page, 'h', 's', 'i', 'b', 'Escape');
   await expect(page.locator('.editor-stream')).toHaveCount(2);
   const download = page.waitForEvent('download');
-  await type(page, 'p');
+  await type(page, 'e');
   await page.getByRole('button', { name: /export json/ }).click();
   const file = await download;
   const song = JSON.parse(await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8')));
@@ -149,4 +149,36 @@ test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells s
   expect(await notes(page)).toEqual(['0@81/0', 'b@92/1']);
   await expect(page.locator('.editor-stream .hold')).toHaveCount(4);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '3');
+});
+
+test('p plays the project from the cursor without moving it; p again stops and the cursor is back', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('w');
+  const editor = page.locator('.editor-screen');
+  // Two measures of quarters; the cursor goes back to measure 2, cell 2.
+  await type(page, '0', 'Enter', '1', 'Enter', '2', 'Enter', '3', 'Enter', '4', 'Enter', '5', 'Enter', '6', 'Enter', '7', 'Enter',
+    'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
+  const cursor = page.locator('.editor-cursor');
+  await expect(cursor).toHaveAttribute('data-measure', '1');
+  await expect(cursor).toHaveAttribute('data-cell', '1');
+  await type(page, 'p');
+  await expect(editor).toHaveAttribute('data-playing', 'true');
+  // The playhead (a highlight like the cursor) starts at the cursor; the cursor itself is hidden.
+  await expect(page.locator('.editor-playhead')).toHaveAttribute('data-measure', '1');
+  await expect(cursor).toHaveCount(0);
+  await type(page, 'p');
+  await expect(editor).toHaveAttribute('data-playing', 'false');
+  await expect(page.locator('.editor-playhead')).toHaveCount(0);
+  await expect(cursor).toHaveAttribute('data-measure', '1');
+  await expect(cursor).toHaveAttribute('data-cell', '1');
+  // The playback menu (y): start from the beginning instead.
+  await type(page, 'y');
+  await page.getByRole('button', { name: /beginning/ }).click();
+  await page.waitForTimeout(150);
+  await type(page, 'p');
+  await expect(page.locator('.editor-playhead')).toHaveAttribute('data-measure', '0');
+  // Moving the cursor ends playback.
+  await type(page, 'ArrowRight');
+  await expect(editor).toHaveAttribute('data-playing', 'false');
+  await expect(cursor).toHaveAttribute('data-cell', '2');
 });

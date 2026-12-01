@@ -1,20 +1,26 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { Button, HorizontalSlider, InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { untrack } from 'svelte';
+  import type { InstrumentDefinition } from '../audio/types';
+  import { Player } from '../sheet/player.svelte';
+  import { DEFAULT_METRONOME, Metronome } from '../sheet/metronome.svelte';
   import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout } from '../sheet/layout';
   import type { LineWidths } from '../sheet/lines';
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
-  import { readPref, writePref } from '../preferences';
+  import { isString, readPref, writePref } from '../preferences';
   import { Editor, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
 
-  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, onpreview }: {
+  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, instrument, onpreview }: {
     lineWidths: LineWidths;
     /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
     inverted?: boolean;
     simplifyOctaveLine?: boolean;
     disabled?: boolean;
+    /** The instrument the score plays with (Settings → Sheet pane → playback instrument). */
+    instrument: InstrumentDefinition;
     /** Sound a written note. */
     onpreview?: (midi: number) => void;
   } = $props();
@@ -31,6 +37,8 @@
 
   function run(command: () => void) {
     if (disabled) return;
+    // Any edit or move ends playback; the cursor is where it was.
+    if (player.notes) player.stop();
     command();
     version++;
     writePref('editor:project', toSong(editor.project));
@@ -100,9 +108,37 @@
     step();
   }
 
+  // ── Playback ─────────────────────────────────────────────────────────────
+  // p plays the project from the cursor (or from the start, per the playback menu) with its own
+  // player (no metronome). Playing never moves the cursor: the highlight follows the music, and
+  // pausing ends playback, so the highlight is back on the cursor and p plays from it again.
+  const player = new Player(untrack(() => instrument), new Metronome(DEFAULT_METRONOME));
+  let playedInstrument = untrack(() => instrument.id);
+  $effect(() => {
+    if (instrument.id === playedInstrument) return;
+    playedInstrument = instrument.id;
+    player.setInstrument(instrument);
+  });
+  type PlayFrom = 'cursor' | 'start';
+  let playFrom = $state<PlayFrom>(readPref('editor:play-from', 'cursor', (value): value is PlayFrom => isString(value) && ['cursor', 'start'].includes(value)));
+  let playSpeed = $state(readPref('editor:play-speed', 1, (value): value is number => typeof value === 'number' && value >= .25 && value <= 2));
+  player.setSpeed(untrack(() => playSpeed));
+  const playing = $derived(player.notes);
+
+  function togglePlay() {
+    if (disabled) return;
+    if (player.notes) { player.stop(); return; }
+    player.load(toSong(editor.project));
+    const [at] = editor.span();
+    player.position = playFrom === 'cursor' ? { measure: editor.cursor.measure, offset: at } : { measure: 0, offset: 0 };
+    void player.play();
+  }
+  function setPlayFrom(value: PlayFrom) { playFrom = value; writePref('editor:play-from', value); }
+  function setPlaySpeed(value: number) { playSpeed = value; player.setSpeed(value); writePref('editor:play-speed', value); }
+
   onMount(() => {
     focus();
-    return () => frame.deactivate();
+    return () => { frame.deactivate(); player.dispose(); };
   });
 
   // ── Commands ─────────────────────────────────────────────────────────────
@@ -252,6 +288,23 @@
     };
   });
 
+  /** Where the music is while playing: one grid column of a measure, highlighted like the cursor. */
+  const playhead = $derived.by(() => {
+    if (!playing) return undefined;
+    const { measure: index, offset } = player.position;
+    for (const system of view.systems) {
+      for (const { hand, stream } of system.hands) {
+        const measure = stream.measures.find((m) => m.index === index);
+        if (!measure) continue;
+        const column = measure.columnOf[Math.min(measure.resolution - 1, Math.floor(offset * measure.resolution + 1e-9))];
+        return { measure, hand, from: column, to: column + 1 };
+      }
+    }
+    return undefined;
+  });
+  let playheadRect = $state<SVGRectElement>();
+  $effect(() => { void player.position; (playheadRect?.closest('.editor-system') ?? playheadRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+
   const flip = (y: number, height: number) => (inverted ? height - y : y);
   function offsets(stream: StreamLayout) {
     let x = 0;
@@ -295,7 +348,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="editor-screen" aria-label="Editor" data-mode={status.mode} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
+<section class="editor-screen" aria-label="Editor" data-playing={playing} data-mode={status.mode} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
   onpointerdown={() => focus()}>
   <InputFrame {frame}>
     <div class="editor-toolbar" role="toolbar" aria-label="Editor tools">
@@ -341,13 +394,28 @@
           <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
           <StaticButton keys="h" on_close={() => run(() => editor.toggleDual())}>{status.dual ? 'one stream' : 'two streams'}</StaticButton>
           {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
-          <SubKeyframe label="project" enterTrigger="p" class="toolbar-menu editor-project" items={[
+          <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
             { label: 'new project', on_select: reset },
             { label: 'import json', on_select: () => fileInput?.click() },
             { label: 'export json', on_select: exportJson },
           ]} />
         </div>
       {/if}
+      <div class="editor-group" aria-label="Playback">
+        <StaticButton keys="p" on_close={togglePlay}>{playing ? 'pause' : 'play'}</StaticButton>
+        <SubKeyframe label="playback" enterTrigger="y" class="toolbar-menu editor-playback">
+          {#snippet children(menu)}
+            <span>Start from</span>
+            <Button on_close={() => { setPlayFrom('cursor'); menu.exit(); }}>cursor{playFrom === 'cursor' ? ' ✓' : ''}</Button>
+            <Button on_close={() => { setPlayFrom('start'); menu.exit(); }}>beginning{playFrom === 'start' ? ' ✓' : ''}</Button>
+            <div class="speed-setting">
+              <span>Speed ×{playSpeed.toFixed(2)}</span>
+              <HorizontalSlider label="Playback speed" value={playSpeed} min={0.25} max={2} step={0.05}
+                valueText={(value) => `${value.toFixed(2)} times`} onchange={setPlaySpeed} class="speed-slider" />
+            </div>
+          {/snippet}
+        </SubKeyframe>
+      </div>
       <div class="editor-group" aria-label="Cursor">
         <StaticButton keys="arrowleft" on_close={() => run(() => editor.frameStep(-1))}><span class="visually-hidden">left</span></StaticButton>
         <StaticButton keys="arrowright" on_close={() => run(() => editor.frameStep(1))}><span class="visually-hidden">right</span></StaticButton>
@@ -442,12 +510,16 @@
                     onclick={(event) => clickMeasure(event, measure, hand)} role="presentation">
                     <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * CELL} {height} />
                     {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
-                    {#if view.cursor && view.cursor.measure === measure}
+                    {#if playhead && playhead.measure === measure && playhead.hand === hand}
+                      <rect bind:this={playheadRect} class="editor-playhead" data-measure={measure.index} x={playhead.from * U} y="0"
+                        width={(playhead.to - playhead.from) * U} {height} />
+                    {/if}
+                    {#if !playing && view.cursor && view.cursor.measure === measure}
                       {@const slot = stacked.tops.get(view.cursor.note) ?? 0}
                       {@const h = stacked.heights.get(view.cursor.note) ?? ROW}
                       <rect bind:this={cursorRect} class="editor-cursor" data-mode={status.mode} data-measure={measure.index} data-line={editor.cursor.line}
                         data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
-                        y={inverted ? height - slot - h : slot} height={h} rx="3" />
+                        y={inverted ? height - slot - h : slot} height={h} />
                     {/if}
                     {#if view.head && view.head.measure === measure}
                       <line class="live-head" x1={view.head.x} x2={view.head.x} y1="0" y2={height} />
@@ -537,7 +609,10 @@
   .sheet-note.unconfirmed { fill: none !important; stroke-width: 1px; stroke-opacity: .5; }
   .hold.unconfirmed { stroke-opacity: .5; }
   .live-head { stroke: var(--primary); stroke-width: 2; pointer-events: none; }
-  .editor-cursor { fill: none; stroke: var(--primary); stroke-width: 1.5; pointer-events: none; }
-  .editor-cursor[data-mode='normal'] { fill: var(--primary); fill-opacity: .18; stroke-dasharray: 3 2; }
-  [data-focused='false'] .editor-cursor { stroke: var(--tertiary); }
+  /* The cursor is a highlight, like the playhead: insert mode a little stronger than normal mode. */
+  .editor-cursor, .editor-playhead { fill: var(--primary); pointer-events: none; }
+  .editor-cursor { fill-opacity: .3; }
+  .editor-cursor[data-mode='normal'] { fill-opacity: .15; }
+  [data-focused='false'] .editor-cursor { fill: var(--tertiary); fill-opacity: .2; }
+  .editor-playhead { fill-opacity: .15; }
 </style>

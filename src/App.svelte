@@ -337,6 +337,7 @@
       {/if}
       {#if showEditor}
         <div class="editor-view"><EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} disabled={settingsOpen}
+          instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
           onpreview={previewNote} /></div>
       {/if}
       {#if showSheet}

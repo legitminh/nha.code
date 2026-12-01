@@ -293,9 +293,20 @@ low to high. Dashes only draw how long a note lasts, so the cursor skips them.
   been held). Hold 5.0 and 5.b for 2.75 cells and 0 and b show filled for the first cell, two filled
   dashes for the second and two outlined dashes for the third (2.75 rounds to 3); release, and three
   cells of 0 and b in octave 5 are written and the cursor moves past them. Releasing the last key
-  writes; a pause between separate notes is not written (use space or the arrows for rests). The
+  writes; a pause between separate notes is not written (use Enter or the arrows for rests). The
   played key's octave becomes the current octave. Typed digits sound briefly.
 - **Escape** switches to normal mode.
+
+In both modes:
+
+- **p** plays the project (with Settings → Sheet pane's playback instrument; there is no
+  metronome in the editor) and **p** again stops it. Play starts at the cursor by default and
+  never moves it: a highlight follows the music, and stopping (or any key that edits or moves)
+  puts the highlight back on the cursor, so **p** plays from there again.
+- **y** opens the **playback** menu: start from the cursor or the beginning, and the speed. Both
+  are saved in the browser.
+- The cursor is a highlight like the playhead: stronger in insert mode, lighter in normal mode,
+  grey while the editor does not have the keyboard.
 
 Normal mode:
 
@@ -307,7 +318,7 @@ Normal mode:
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
 - **h** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
   removes it when empty; **s** switches between the streams.
-- **p** opens the project menu: new project, import JSON and export JSON. Export saves the
+- **e** opens the project menu: new project, import JSON and export JSON. Export saves the
   project in the song format below, with each note's line and the lines' own resolutions.
 
 ### Song format
