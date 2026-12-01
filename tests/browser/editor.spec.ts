@@ -8,6 +8,23 @@ async function type(page: Page, ...keys: string[]) {
 }
 const notes = (page: Page) => page.locator('.editor-stream .sheet-note').evaluateAll((els) =>
   els.map((e) => `${e.textContent}@${(e as SVGElement).dataset.midi}/${(e as SVGElement).dataset.line}`));
+/**
+ * Shows the editor from the views menu and enters its tools (the editor takes the keyboard, in
+ * normal mode); `insert` then presses i.
+ */
+async function openEditor(page: Page, insert = true) {
+  await page.keyboard.press('v');
+  await page.locator('.view-toggle[data-view="editor"] button').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('region', { name: 'views', exact: true })).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await page.keyboard.press('w');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'true');
+  if (insert) {
+    await page.keyboard.press('i');
+    await expect(page.locator('.editor-screen')).toHaveAttribute('data-mode', 'insert');
+  }
+}
 /** Types into a focused Keyflow NumberBox and applies it. */
 async function enterNumber(page: Page, value: string) {
   await page.waitForTimeout(100);
@@ -17,12 +34,16 @@ async function enterNumber(page: Page, value: string) {
   await page.waitForTimeout(150);
 }
 
-test('the editor pane opens in insert mode with one measure and writes a timeframe at a time', async ({ page }) => {
+test('the editor opens from the toolbar in normal mode with one measure and writes a timeframe at a time', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page, false);
   const editor = page.locator('.editor-screen');
+  // Its tools are on the app's toolbar, in normal mode; i starts writing.
+  await expect(page.locator('.settings-bar')).toHaveAttribute('data-toolbar', 'pane');
+  await expect(page.locator('.settings-bar .editor-toolbar')).toBeVisible();
+  await expect(editor).toHaveAttribute('data-mode', 'normal');
+  await page.keyboard.press('i');
   await expect(editor).toHaveAttribute('data-mode', 'insert');
-  await expect(editor).toHaveAttribute('data-focused', 'true');
   await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '1');
   // Notes are typed straight into the sheet: the toolbar has no 0–b buttons.
   await expect(page.locator('.editor-toolbar').getByRole('button', { name: /^[0-9ab]$/ })).toHaveCount(0);
@@ -48,7 +69,7 @@ test('the editor pane opens in insert mode with one measure and writes a timefra
 
 test('digits stack a chord; a lower octave moves the cursor down; backspace deletes before the cursor', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page);
   // o 5 4: octave 5, then 4; the cursor waits above it.
   await type(page, 'o', '5', '4');
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '1');
@@ -77,7 +98,7 @@ test('digits stack a chord; a lower octave moves the cursor down; backspace dele
 
 test('the keyboard pane writes into the editor in its own octave', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page);
   await page.locator('[data-note="2-7"]').click();
   expect(await notes(page)).toEqual(['7@52/0']);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '2');
@@ -85,7 +106,7 @@ test('the keyboard pane writes into the editor in its own octave', async ({ page
 
 test('normal mode: line resolution, measure frequency, two streams, export and reload', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page);
   // After 3 the cursor waits on line 1; back to the measure's start on that line.
   await type(page, '0', 'Enter', '1', 'Enter', '2', 'Enter', '3', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'Escape');
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-mode', 'normal');
@@ -127,7 +148,7 @@ test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells s
   // A fake clock makes the hold exactly 2.75 cells, however slow the machine is.
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'true');
   const live = () => page.locator('.editor-stream [data-live]').evaluateAll((els) => els.map((e) => (e as SVGElement).dataset.live));
   // Hold 5.0 (keyboard on the focused key) and 5.b (mouse): f=0.5, resolution 4, half a second a cell.
@@ -153,7 +174,7 @@ test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells s
 
 test('p plays the project from the cursor without moving it; p again stops and the cursor is back', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('w');
+  await openEditor(page);
   const editor = page.locator('.editor-screen');
   // Two measures of quarters; the cursor goes back to measure 2, cell 2.
   await type(page, '0', 'Enter', '1', 'Enter', '2', 'Enter', '3', 'Enter', '4', 'Enter', '5', 'Enter', '6', 'Enter', '7', 'Enter',
@@ -181,4 +202,42 @@ test('p plays the project from the cursor without moving it; p again stops and t
   await type(page, 'ArrowRight');
   await expect(editor).toHaveAttribute('data-playing', 'false');
   await expect(cursor).toHaveAttribute('data-cell', '2');
+});
+
+test('the toolbar shows the app tools or the active pane tools; Escape and the mouse switch them', async ({ page }) => {
+  await page.goto('/');
+  const bar = page.locator('.settings-bar');
+  // App tools: settings, views, and an enter button for each shown pane with tools.
+  await expect(bar).toHaveAttribute('data-toolbar', 'app');
+  await expect(bar.getByRole('button', { name: 'settings', exact: true })).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'views', exact: true })).toBeVisible();
+  await expect(page.locator('.pane-enter')).toHaveCount(0);
+  await page.keyboard.press('v');
+  await page.keyboard.press('s');
+  await page.keyboard.press('w');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.pane-enter')).toHaveCount(2);
+  // The editor's tools; Escape (normal mode) gives the keyboard back to the app tools.
+  await page.waitForTimeout(100);
+  await page.keyboard.press('w');
+  await expect(bar).toHaveAttribute('data-active', 'editor');
+  await expect(bar.getByRole('button', { name: 'settings', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveAttribute('data-toolbar', 'app');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'false');
+  // The sheet's tools; moving the mouse onto the editor shows (and focuses) the editor's instead.
+  await page.keyboard.press('s');
+  await expect(bar).toHaveAttribute('data-active', 'sheet');
+  await expect(page.locator('.song-select')).toBeVisible();
+  const box = (await page.locator('.editor-scroll').boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await expect(bar).toHaveAttribute('data-active', 'editor');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'true');
+  await expect(page.locator('.song-select')).toHaveCount(0);
+  const sheet = (await page.locator('.sheet-view').boundingBox())!;
+  await page.mouse.move(sheet.x + sheet.width / 2, sheet.y + sheet.height / 2);
+  await expect(bar).toHaveAttribute('data-active', 'sheet');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-focused', 'false');
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveAttribute('data-toolbar', 'app');
 });

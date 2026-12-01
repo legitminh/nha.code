@@ -61,12 +61,27 @@ Requires Node 22.18+ (Node 24 recommended). Open the local URL printed by Vite.
   initialize it. Touch release and click retry activation for stricter iOS gesture
   policies. Headphone pairing and output-device selection remain system settings.
 
+### Toolbar
+
+One toolbar sits on top, in two modes:
+
+- **App tools**: **settings** (Escape), **views** (V) and an enter button for each shown pane
+  that has tools: **sheet ▸** (S) and **editor ▸** (W). **views** is a menu of three toggles,
+  **sheet** (S), **editor** (W) and **keyboard** (K), each marked ✓ while its pane is shown; any
+  number can be on, side by side, and the choice is remembered per browser. The keyboard pane
+  has no tools.
+- **Pane tools**: the tools of the active pane, the sheet's or the editor's. **Escape** (the
+  **◂ sheet** / **◂ editor** button; in the editor's insert mode it first returns to normal
+  mode) goes back to the app tools.
+
+The **active pane** is the one last activated: shown from the views menu, entered from the
+toolbar or clicked (its enter button is underlined). While a pane's tools are showing, moving the
+mouse onto the other pane makes it active and shows its tools instead (the editor takes the
+keyboard then, and gives it back when the mouse moves to the sheet).
+
 ### Sheet screen
 
-The top bar has three toggles, regular Keyflow buttons like the rest of the toolbar:
-**sheet** (shortcut S), **editor** (W) and **keyboard** (K), each marked ✓ while its screen is
-shown. Each screen can be on or off; screens that are on sit side by side. The choice is remembered per browser. While the sheet is on, the toolbar
-also shows a **▶/⏸** play button (P) and the song title, a 16-character Keyflow
+The sheet's tools include a **▶/⏸** play button (P) and the song title, a 16-character Keyflow
 `BoundedText` that scrolls itself in a loop when longer (no scrollbar); the title (M) opens the song screen.
 
 Playback works like MuseScore's: ▶ plays the song from the playhead with the
@@ -75,7 +90,7 @@ current time frame is highlighted, and clicking any measure moves the playhead
 there (playback continues from it). **Sheet pane → Playback** hides the tool and
 **Playback instrument** picks grand piano, violin, cello or flute.
 
-The toolbar reads, left to right: **playback** (O), ▶/⏸ (P), the song title (M),
+The sheet's tools read, left to right: **◂ sheet** (Escape), **playback** (O), ▶/⏸ (P), the song title (M),
 **metronome** (T), the metronome's ▶/⏸ (N) and **export** (E). When the window is too narrow, the toolbar
 wraps whole items onto new rows rather than squeezing them, and its menus open below the last row.
 
@@ -230,13 +245,14 @@ by 0.65 to ♩=65.
 
 ### Editor screen
 
-**editor** (W) opens a fully keyboard-driven editor of nha.code notation. It draws like the
-sheet would export (it follows **Sheet pane → Order**, line widths and **Simplify octave
-line**), and every tool is a Keyflow button in its toolbar; the note keys 0–b, typed straight into
-the sheet, have no buttons. The editor takes the
-keyboard in its own Keyflow input frame, so app shortcuts (S, K, …) wait until you leave it;
-click the editor (or open it) to come back. A new project is one measure of resolution 4 at
-`f=0.5`, with the cursor at its start, in **insert** mode. The project is saved in the browser.
+The **editor** view (views → W) is a fully keyboard-driven editor of nha.code notation. It draws
+like the sheet would export (it follows **Sheet pane → Order**, line widths and **Simplify octave
+line**). Its tools, with its status line, show on the app toolbar while it is the active pane
+(**editor ▸**, W, or click it); the note keys 0–b, typed straight into the sheet, have no buttons.
+The editor takes the keyboard in its own Keyflow input frame while its tools show, so app
+shortcuts wait until you leave it. It starts in **normal** mode; **i** starts writing. A new
+project is one measure of resolution 4 at `f=0.5`, with the cursor at its start. The project is
+saved in the browser.
 
 The measure is the unit: each measure is split into cells of its **resolution** (default 4),
 and speed is **f**, the measure frequency in measures per second (shown like a tempo mark; there
@@ -310,7 +326,7 @@ In both modes:
 
 Normal mode:
 
-- **i** returns to insert mode; **Escape** leaves the editor.
+- **i** returns to insert mode; **Escape** leaves the editor (back to the app tools).
 - **g** jumps to a measure (a Keyflow `NumberBox`; Enter applies), then asks for a line of it
   (**l** asks for a line directly).
 - **rm** sets the measure's resolution and **rl** the line's own resolution; existing notes keep

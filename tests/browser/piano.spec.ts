@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
 
 test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', async ({ page }) => {
   await expect(page.locator('.piano-matrix .keyflow-key')).toHaveCount(96);
-  await expect(page.locator('button')).toHaveCount(100); // 96 keys, settings and the three view toggles
+  await expect(page.locator('button')).toHaveCount(98); // 96 keys, settings and the views menu
   await expect(page.locator('header, footer, select, h1, h2, .shortcut')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'settings', exact: true })).toHaveCount(0);
   for (const selector of ['link[rel="icon"]']) {

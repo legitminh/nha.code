@@ -13,7 +13,7 @@
   import { Editor, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
 
-  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, instrument, onpreview }: {
+  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
     lineWidths: LineWidths;
     /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
     inverted?: boolean;
@@ -21,6 +21,12 @@
     disabled?: boolean;
     /** The instrument the score plays with (Settings → Sheet pane → playback instrument). */
     instrument: InstrumentDefinition;
+    /** The app toolbar's slot for the editor's tools: they are moved there, keeping their keys in the editor's input frame. */
+    toolsTarget?: HTMLElement;
+    /** A press in the editor: the app makes it the active pane (and calls focus). */
+    onactivate?: () => void;
+    /** The editor gave up the keyboard (Escape in normal mode, or another pane took it). */
+    onleave?: () => void;
     /** Sound a written note. */
     onpreview?: (midi: number) => void;
   } = $props();
@@ -32,6 +38,8 @@
     return newProject();
   }
   const editor = new Editor(load());
+  // The editor opens in normal mode: i starts writing.
+  editor.setMode('normal');
   /** Bumped after every command: the view reads the (plain) editor model through it. */
   let version = $state(0);
 
@@ -53,9 +61,23 @@
   export function focus() {
     if (focused) return;
     input_frame_manager.push(frame);
-    run(() => editor.setMode('insert'));
+    version++;
   }
-  function leave() { frame.deactivate(); }
+  export function leave() { if (focused) frame.deactivate(); }
+  // Tell the app when the editor loses the keyboard.
+  let wasFocused = false;
+  $effect(() => {
+    const now = focused;
+    if (wasFocused && !now) untrack(() => onleave?.());
+    wasFocused = now;
+  });
+
+  /** Moves the editor's tools into the app toolbar (Svelte keeps them in this component and its input frame). */
+  function portal(node: HTMLElement, target?: HTMLElement) {
+    const place = (to?: HTMLElement) => { if (to && node.parentElement !== to) to.appendChild(node); };
+    place(target);
+    return { update: place, destroy() { node.remove(); } };
+  }
   /** Piano keys write while the editor is in insert mode. */
   export function writing() { return !disabled && editor.mode === 'insert'; }
   export function writeKey(midi: number) { run(() => { editor.writeKey(midi); }); }
@@ -136,10 +158,7 @@
   function setPlayFrom(value: PlayFrom) { playFrom = value; writePref('editor:play-from', value); }
   function setPlaySpeed(value: number) { playSpeed = value; player.setSpeed(value); writePref('editor:play-speed', value); }
 
-  onMount(() => {
-    focus();
-    return () => { frame.deactivate(); player.dispose(); };
-  });
+  onMount(() => () => { frame.deactivate(); player.dispose(); });
 
   // ── Commands ─────────────────────────────────────────────────────────────
   /** Sounds the note just written. */
@@ -323,7 +342,7 @@
       const r = lineResolution(editor.measure(measure.index), lines[line]);
       editor.moveTo({ measure: measure.index, hand: target, line, cell: Math.floor(at * r) });
     });
-    focus();
+    if (onactivate) onactivate(); else focus();
   }
 
   // Keep the cursor in view.
@@ -349,13 +368,13 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section class="editor-screen" aria-label="Editor" data-playing={playing} data-mode={status.mode} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
-  onpointerdown={() => focus()}>
+  onpointerdown={() => (onactivate ? onactivate() : focus())}>
   <InputFrame {frame}>
+    <!-- The editor's tools: shown in the app toolbar while the editor is the active pane. -->
+    <div class="editor-header" use:portal={toolsTarget}>
     <div class="editor-toolbar" role="toolbar" aria-label="Editor tools">
       <span class="editor-mode" data-mode={status.mode}>{status.mode}</span>
-      {#if !focused}
-        <span class="editor-hint">click or press i in the editor to write</span>
-      {:else if status.mode === 'insert'}
+      {#if status.mode === 'insert'}
         <!-- Insert mode: the note keys 0–b are typed straight into the sheet, so they have no
              toolbar buttons; their bindings stay (hidden), with the other tools shown as buttons. -->
         <div class="editor-typed" hidden>
@@ -423,7 +442,7 @@
         <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
         {#if focused}
           <StaticButton keys="escape" on_close={() => (status.mode === 'insert' ? run(() => editor.setMode('normal')) : leave())}>
-            {status.mode === 'insert' ? 'normal' : 'leave'}</StaticButton>
+            {status.mode === 'insert' ? 'normal' : '◂ editor'}</StaticButton>
         {/if}
       </div>
     </div>
@@ -449,6 +468,7 @@
       {/if}
       {#if status.dual}<span data-field="hand">{status.hand} hand</span>{/if}
       {#if status.message}<span class="editor-message" data-field="message">{status.message}</span>{/if}
+    </div>
     </div>
     <input class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true"
       bind:this={fileInput} onchange={(event) => importJson(event.currentTarget.files?.[0])} />
@@ -580,7 +600,6 @@
   .editor-group { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
   .editor-mode { font-weight: bold; min-width: 6ch; }
   .editor-mode[data-mode='normal'] { color: var(--tertiary); }
-  .editor-hint { color: var(--tertiary); }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
   .editor-scroll { flex: 1; min-height: 0; overflow: auto; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }

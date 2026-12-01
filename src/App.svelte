@@ -1,7 +1,7 @@
 <script lang="ts">
   import { REPEAT_MODES, type RepeatMode } from './lib/sheet/repeats';
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { Keyflow, KeyboardDisplay, interaction, type InteractionEvent } from '@legitminh/keyflow';
+  import { Keyflow, KeyboardDisplay, StaticButton, SubKeyframe, interaction, type InteractionEvent } from '@legitminh/keyflow';
   import PianoKey from './lib/PianoKey.svelte';
   import Settings from './lib/Settings.svelte';
   import ViewToggle from './lib/ViewToggle.svelte';
@@ -41,6 +41,40 @@
   let showSheet = $state(readPref('view:sheet', false, isBoolean));
   let showEditor = $state(readPref('view:editor', false, isBoolean));
   let editorPane = $state<EditorPane>();
+
+  // ── Toolbar ──────────────────────────────────────────────────────────────
+  // One toolbar on top, in two modes. App mode shows the app's tools: settings, the views menu
+  // and a button to enter each shown pane that has tools. Pane mode shows the active pane's
+  // tools (the sheet's, or the editor's, which keep their own input frame); Escape goes back.
+  // The keyboard pane has no tools. The active pane is the one last activated (shown from the
+  // views menu, entered, clicked) or, while showing a pane's tools, the one under the mouse.
+  type Pane = 'sheet' | 'editor';
+  let toolbar = $state<'app' | 'pane'>('app');
+  let active = $state<Pane | undefined>();
+  let editorTools = $state<HTMLElement>();
+  const shown = (pane: Pane) => (pane === 'sheet' ? showSheet : showEditor);
+
+  function enter(pane: Pane) {
+    if (!shown(pane)) return;
+    active = pane;
+    toolbar = 'pane';
+    if (pane === 'editor') editorPane?.focus();
+    else editorPane?.leave();
+  }
+  function exitPane() {
+    toolbar = 'app';
+    editorPane?.leave();
+  }
+  /** The editor gave up the keyboard (Escape in normal mode): back to the app's tools. */
+  function editorLeft() {
+    if (toolbar === 'pane' && active === 'editor') toolbar = 'app';
+  }
+  /** The mouse moved onto a pane: it becomes active, and its tools show if a pane's tools are showing. */
+  function hover(pane: Pane) {
+    if (active === pane) return;
+    if (toolbar === 'pane') enter(pane);
+    else active = pane;
+  }
   let margins = $state(loadMargins());
   let lineWidths = $state(loadLineWidths());
   let keyBorder = $state(loadKeyBorder());
@@ -180,6 +214,14 @@
     else if (view === 'sheet') showSheet = !showSheet;
     else showEditor = !showEditor;
     writePref(`view:${view}`, view === 'keyboard' ? showKeyboard : view === 'sheet' ? showSheet : showEditor);
+    if (view === 'keyboard') return;
+    // A pane just shown is the newly activated one; a hidden active pane hands over to the other.
+    if (shown(view)) active = view;
+    else if (active === view) {
+      if (toolbar === 'pane') exitPane();
+      const other: Pane = view === 'sheet' ? 'editor' : 'sheet';
+      active = shown(other) ? other : undefined;
+    }
   }
 
   /** The editor sounds each note it writes, briefly, with the keyboard's instrument. */
@@ -296,28 +338,45 @@
     use:interaction={{ on_pressed_down: pointerDown, on_pressed_up: pointerUp,
       on_cursor_exit: (event) => { if (event.pointer_type !== 'touch') releaseMouse(); } }}
     style:--key-border={keyBorder} style:--rows={transposed ? octaves.length : 12} style:--columns={transposed ? 12 : octaves.length}>
-    <div class="settings-bar">
-      <Settings bind:open={settingsOpen} onactivate={activateAudio} {transposed} {instrumentId} {range}
-        ontranspose={setTransposed} oninstrument={selectInstrument} onrange={selectRange}
-        {margins} onmargin={setMargin} {lineWidths} online={setLineWidth}
-        {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
-        {inverted} oninverted={setInverted} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
-        {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
-        {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument} />
-      <ViewToggle label="sheet" shortcut="s" on={showSheet} disabled={settingsOpen} ontoggle={() => toggleView('sheet')} />
-      <ViewToggle label="editor" shortcut="w" on={showEditor} disabled={settingsOpen} ontoggle={() => toggleView('editor')} />
-      <ViewToggle label="keyboard" shortcut="k" on={showKeyboard} disabled={settingsOpen} ontoggle={() => toggleView('keyboard')} />
-      {#if showSheet}
-        {#if playback}
-          <PlaybackMenu disabled={settingsOpen} speed={playbackSpeed} onspeed={setPlaybackSpeed} onpick={() => { picking = true; }} />
-          <PlayButton playing={player.notes} disabled={settingsOpen} ontoggle={() => player.toggle()} />
+    <div class="settings-bar" data-toolbar={toolbar} data-active={active}>
+      {#if toolbar === 'app'}
+        <Settings bind:open={settingsOpen} onactivate={activateAudio} {transposed} {instrumentId} {range}
+          ontranspose={setTransposed} oninstrument={selectInstrument} onrange={selectRange}
+          {margins} onmargin={setMargin} {lineWidths} online={setLineWidth}
+          {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
+          {inverted} oninverted={setInverted} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
+          {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
+          {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument} />
+        <!-- views: which panes are shown (any number of them). -->
+        <SubKeyframe label="views" enterTrigger="v" disabled={settingsOpen} class="toolbar-menu views-menu">
+          {#snippet children()}
+            <ViewToggle label="sheet" shortcut="s" on={showSheet} ontoggle={() => toggleView('sheet')} />
+            <ViewToggle label="editor" shortcut="w" on={showEditor} ontoggle={() => toggleView('editor')} />
+            <ViewToggle label="keyboard" shortcut="k" on={showKeyboard} ontoggle={() => toggleView('keyboard')} />
+          {/snippet}
+        </SubKeyframe>
+        <!-- Enter a shown pane's tools. -->
+        {#if showSheet}
+          <div class="pane-enter" data-pane="sheet" class:active={active === 'sheet'}>
+            <StaticButton keys="s" disabled={settingsOpen} on_close={() => enter('sheet')}>sheet ▸</StaticButton></div>
         {/if}
-        <SongMenu {songId} disabled={settingsOpen} onselect={selectSong} />
-        <MetronomeMenu settings={metronomeSettings} disabled={settingsOpen} onchange={setMetronome} />
-        <PlayButton playing={player.clicks} disabled={settingsOpen} ontoggle={toggleMetronome}
-          keys="n" name="metronome" class="metronome-toggle" />
-        <ExportMenu disabled={settingsOpen} />
+        {#if showEditor}
+          <div class="pane-enter" data-pane="editor" class:active={active === 'editor'}>
+            <StaticButton keys="w" disabled={settingsOpen} on_close={() => enter('editor')}>editor ▸</StaticButton></div>
+        {/if}
+      {:else if active === 'sheet'}
+        <div class="pane-exit"><StaticButton keys="escape" on_close={exitPane}>◂ sheet</StaticButton></div>
+        {#if playback}
+          <PlaybackMenu speed={playbackSpeed} onspeed={setPlaybackSpeed} onpick={() => { picking = true; }} />
+          <PlayButton playing={player.notes} ontoggle={() => player.toggle()} />
+        {/if}
+        <SongMenu {songId} onselect={selectSong} />
+        <MetronomeMenu settings={metronomeSettings} onchange={setMetronome} />
+        <PlayButton playing={player.clicks} ontoggle={toggleMetronome} keys="n" name="metronome" class="metronome-toggle" />
+        <ExportMenu />
       {/if}
+      <!-- The editor's tools live here (moved in by the editor, which keeps their keys in its input frame). -->
+      <div class="editor-tools" bind:this={editorTools} hidden={!(toolbar === 'pane' && active === 'editor')}></div>
     </div>
     <div class="views">
       {#if showKeyboard}
@@ -336,12 +395,17 @@
         </section>
       {/if}
       {#if showEditor}
-        <div class="editor-view"><EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} disabled={settingsOpen}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="editor-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('editor'); }}>
+          <EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} disabled={settingsOpen}
+          toolsTarget={editorTools} onactivate={() => enter('editor')} onleave={editorLeft}
           instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
           onpreview={previewNote} /></div>
       {/if}
       {#if showSheet}
-        <div class="sheet-view"><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {inverted} {articulations} {modifierPosition} {pedalPosition}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="sheet-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('sheet'); }}
+          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {inverted} {articulations} {modifierPosition} {pedalPosition}
           follow={autoscroll && player.playing ? player.position : undefined}
           playhead={pointer ? player.position : undefined} onseek={pointer ? (measure) => player.seek(measure) : undefined}
           {picking} onpick={pickStart} oncancelpick={() => { picking = false; }}

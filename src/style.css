@@ -49,6 +49,13 @@ main.transposed { --rows: 8; --columns: 12; }
 
 /* Toolbar buttons (settings, sheet, editor, keyboard): regular Keyflow buttons, keypath in front. */
 .view-toggle .button .content, .settings-menu > .subkeyframe-trigger .content { background: transparent; }
+/* Pane mode: the editor's tools (moved in from the editor) fill the toolbar. */
+.settings-bar > .editor-tools { flex: 1 1 auto; min-width: 0; }
+.settings-bar > .editor-tools[hidden] { display: none; }
+/* App mode: the enter button of the active pane is marked. */
+.pane-enter.active .button .content { text-decoration: underline; }
+/* The views menu lists its toggles one per row. */
+.subkeyframe-overlay .view-toggle { display: block; }
 .visually-hidden {
   position: absolute;
   width: 1px;
