@@ -334,8 +334,13 @@ Normal mode:
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
 - **h** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
   removes it when empty; **s** switches between the streams.
-- **e** opens the project menu: new project, import JSON and export JSON. Export saves the
+- **e** opens the project menu: new project, import and export JSON. Export saves the
   project in the song format below, with each note's line and the lines' own resolutions.
+  **import** takes a project or song JSON, or a score as **MIDI** (`.mid`), **MusicXML**
+  (`.musicxml`/`.xml`) or compressed MusicXML (`.mxl`); the format comes from the file's content.
+  Scores are converted in the browser (`src/lib/import`) exactly as `scripts/song_import.py`
+  converts them for the song library (with its default options: the MIDI grid and hands are
+  chosen automatically, split at middle C when the file has one track), then stacked into lines.
 
 ### Song format
 

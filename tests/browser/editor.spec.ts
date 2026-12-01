@@ -241,3 +241,30 @@ test('the toolbar shows the app tools or the active pane tools; Escape and the m
   await page.keyboard.press('Escape');
   await expect(bar).toHaveAttribute('data-toolbar', 'app');
 });
+
+test('the project menu imports MIDI, MusicXML and .mxl scores into the editor', async ({ page }) => {
+  await page.goto('/');
+  await openEditor(page, false);
+  async function importFile(path: string) {
+    await page.keyboard.press('e');
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: /import/ }).click();
+    await (await chooser).setFiles(path);
+    await expect(page.locator('[data-field="message"]')).toContainText('imported');
+  }
+  // MusicXML: a chord, a tie over the barline (a dash, not a second 7) and a left hand.
+  for (const file of ['tests/fixtures/tied-chords.musicxml', 'tests/fixtures/tied-chords.mxl']) {
+    await importFile(file);
+    await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '2');
+    await expect(page.locator('.editor-stream')).toHaveCount(2);  // two hands
+    const midis = await page.locator('.editor-stream .sheet-note').evaluateAll((els) => els.map((e) => Number((e as SVGElement).dataset.midi)).sort((a, b) => a - b));
+    expect(midis).toEqual([43, 48, 72, 74, 76, 78, 79]);
+    await expect(page.locator('.editor-screen .sheet-mark').first()).toHaveText('f=0.5');
+  }
+  // MIDI: a song from the library's imports, 53 measures.
+  await importFile('scripts/imports/rubia.mid');
+  await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '53');
+  // The project keeps the file's name as its title (MIDI has none) and plays like any project.
+  await page.keyboard.press('p');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-playing', 'true');
+});

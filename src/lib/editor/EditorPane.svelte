@@ -10,7 +10,8 @@
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
   import { isString, readPref, writePref } from '../preferences';
-  import { Editor, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+  import { Editor, fromSong, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+  import { importScore } from '../import';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
 
   let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
@@ -196,11 +197,17 @@
   }
   const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
 
-  async function importJson(file: File | undefined) {
+  /**
+   * Import: a project or song JSON, or a score from MIDI, MusicXML or compressed MusicXML
+   * (.mxl), converted like scripts/song_import.py does (see src/lib/import).
+   */
+  async function importFile(file: File | undefined) {
     if (!file) return;
     try {
-      const project = parseProject(await file.text());
-      if (project.title === 'untitled' || !project.title) project.title = file.name.replace(/\.json$/i, '');
+      const data = new Uint8Array(await file.arrayBuffer());
+      const text = new TextDecoder().decode(data.subarray(0, 64)).trimStart();
+      const project = text.startsWith('{') ? parseProject(new TextDecoder().decode(data)) : fromSong(await importScore(data, file.name));
+      if (project.title === 'untitled' || !project.title) project.title = file.name.replace(/\.[^.]+$/, '');
       run(() => {
         editor.project = project;
         editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
@@ -415,7 +422,7 @@
           {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
           <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
             { label: 'new project', on_select: reset },
-            { label: 'import json', on_select: () => fileInput?.click() },
+            { label: 'import (json, midi, musicxml)', on_select: () => fileInput?.click() },
             { label: 'export json', on_select: exportJson },
           ]} />
         </div>
@@ -470,8 +477,8 @@
       {#if status.message}<span class="editor-message" data-field="message">{status.message}</span>{/if}
     </div>
     </div>
-    <input class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true"
-      bind:this={fileInput} onchange={(event) => importJson(event.currentTarget.files?.[0])} />
+    <input class="visually-hidden" type="file" accept=".json,.mid,.midi,.xml,.musicxml,.mxl,application/json,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml" tabindex="-1" aria-hidden="true"
+      bind:this={fileInput} onchange={(event) => importFile(event.currentTarget.files?.[0])} />
   </InputFrame>
 
   <div class="editor-scroll" bind:clientWidth={width}>
