@@ -358,8 +358,8 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.20.0**, latest release verified on 2026-11-30, from upstream revision
-`3118dbd` (archive SHA-256 `31a9f60e685572b25d18bf52fffc490f7d4d54af91158a5acf448747acf741ac`).
+Version **0.21.0**, latest release verified on 2026-11-30, from upstream revision
+`70a1445` (archive SHA-256 `1ebf1295c5e0561493da08979de370dee78bd48ee8353a38c8ae3be3b3e39d59`).
 Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with
