@@ -11,7 +11,7 @@ const notes = (page: Page) => page.locator('.editor-stream .sheet-note').evaluat
 /** Types into a focused Keyflow NumberBox and applies it. */
 async function enterNumber(page: Page, value: string) {
   await page.waitForTimeout(100);
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type(value);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(150);

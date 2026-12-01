@@ -77,7 +77,7 @@ test('Für Elise renders as wrapped streams of hex digits with octave lines', as
   const strokes = await page.locator('.sheet-stream').first().evaluate((svg) => Object.fromEntries(
     [...svg.querySelectorAll('[data-line]')].map((line) => [line.getAttribute('data-line'), getComputedStyle(line).stroke])));
   expect(new Set(Object.values(strokes)).size).toBe(Object.keys(strokes).length);
-  expect(strokes['0']).toBe('rgb(182, 32, 32)'); // hue 0, same as digit 0
+  expect(strokes['0']).toBe('oklch(0.58 0.15 0)'); // Keyflow's ink color for hue 0, same as digit 0
   // Digits take their octave's color (the same index as the line above that octave), not their pitch's.
   const digits = await page.locator('.sheet-stream').first().evaluate((svg) => [...svg.querySelectorAll('.sheet-note')]
     .map((note) => [Number(note.getAttribute('data-midi')), getComputedStyle(note).fill] as const));
@@ -208,9 +208,9 @@ test('key text and borders take their octave color and a min-box border width fr
     return { color: style.borderTopColor, width: parseFloat(style.borderTopWidth) };
   });
   // Octave n uses distribute_color index n, like sheet line n.
-  expect((await border('0-0')).color).toBe('rgb(182, 32, 32)');
-  expect(await page.locator('[data-note="0-5"] .keyflow-key').evaluate((key) => getComputedStyle(key).color)).toBe('rgb(182, 32, 32)');
-  expect((await border('0-5')).color).toBe('rgb(182, 32, 32)');
+  expect((await border('0-0')).color).toBe('oklch(0.58 0.15 0)');
+  expect(await page.locator('[data-note="0-5"] .keyflow-key').evaluate((key) => getComputedStyle(key).color)).toBe('oklch(0.58 0.15 0)');
+  expect((await border('0-5')).color).toBe('oklch(0.58 0.15 0)');
   expect((await border('1-0')).color).not.toBe((await border('0-0')).color);
   await paneMenu(page, 'Keyboard');
   await page.getByRole('spinbutton', { name: 'Key border' }).fill('0.1');
@@ -606,6 +606,9 @@ test('export panel downloads an A4 PDF with whole stream lines per page', async 
   const withPointer = await exported();
   await page.evaluate(() => document.querySelectorAll('.playhead').forEach((rect) => rect.remove()));
   expect(withPointer).toBe(await exported());
+  // svg2pdf.js reads only sRGB: Keyflow's OKLCH octave colors are converted for the PDF.
+  expect(withPointer).not.toContain('oklch');
+  expect(withPointer).toMatch(/stroke="rgb\(\d+, \d+, \d+\)"/);
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export PDF' }).click()]);
   expect(download.suggestedFilename()).toBe('fur-elise.pdf');

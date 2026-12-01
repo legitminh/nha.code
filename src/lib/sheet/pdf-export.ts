@@ -4,6 +4,7 @@
  * standalone SVG, with every computed style written onto its elements, and drawn as vectors
  * with jsPDF + svg2pdf.js (loaded only when exporting).
  */
+import { css_color_to_rgb } from '@legitminh/keyflow';
 import { A4, layoutPdf, type LineSize, type PdfLayout, type PdfSettings } from './pdf-layout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -24,12 +25,19 @@ function pdfFont(family: string) {
   return /serif/.test(first) && !/sans/.test(first) ? 'times' : /sans/.test(first) ? 'helvetica' : 'courier';
 }
 
+const COLORS = new Set(['fill', 'stroke']);
+
+/** svg2pdf.js reads only sRGB colors; Keyflow's OKLCH (and any other CSS color) is converted. */
+function srgb(value: string) {
+  return value === 'none' || value.startsWith('url(') ? value : css_color_to_rgb(value) ?? value;
+}
+
 /** Copies the computed style of each element onto its clone, as presentation attributes. */
 function inlineStyles(source: Element, clone: Element) {
   const style = getComputedStyle(source);
   for (const name of STYLES) {
     const value = style.getPropertyValue(name);
-    if (value) clone.setAttribute(name, value);
+    if (value) clone.setAttribute(name, COLORS.has(name) ? srgb(value) : value);
   }
   if (source instanceof SVGTextElement || source instanceof SVGTSpanElement) clone.setAttribute('font-family', pdfFont(style.fontFamily));
   clone.removeAttribute('style');
@@ -64,7 +72,7 @@ function resolvePercents(svg: SVGSVGElement, width: number, height: number) {
 
 function rect(x: number, y: number, width: number, height: number, fill: string) {
   const r = document.createElementNS(SVG_NS, 'rect');
-  for (const [name, value] of Object.entries({ x, y, width, height, fill })) r.setAttribute(name, String(value));
+  for (const [name, value] of Object.entries({ x, y, width, height, fill: srgb(fill) })) r.setAttribute(name, String(value));
   return r;
 }
 
@@ -108,7 +116,7 @@ function lineSvg(box: HTMLElement): SheetLine {
     const style = getComputedStyle(span);
     const text = document.createElementNS(SVG_NS, 'text');
     for (const [name, value] of Object.entries({
-      x: r.left - origin.left + r.width / 2, y: r.top - origin.top + r.height / 2, fill: style.color,
+      x: r.left - origin.left + r.width / 2, y: r.top - origin.top + r.height / 2, fill: srgb(style.color),
       'font-size': style.fontSize, 'font-family': pdfFont(style.fontFamily), 'text-anchor': 'middle', 'dominant-baseline': 'central',
     })) text.setAttribute(name, String(value));
     text.textContent = span.textContent;
