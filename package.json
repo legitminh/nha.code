@@ -1,6 +1,6 @@
 {
   "name": "nhacode",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "type": "module",
   "description": "A full-screen, eight-octave piano grid built with Svelte and Keyflow.",
