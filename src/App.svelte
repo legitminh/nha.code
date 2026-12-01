@@ -285,7 +285,7 @@
   onDestroy(() => { engine.dispose(); player.dispose(); });
 </script>
 
-<Keyflow options={{ storagePrefix: 'nhacode:', lockstep: false, themes: [
+<Keyflow options={{ storagePrefix: 'nhacode:', lockstep: false, keypathVisible: 'auto', themes: [
   { name: 'light', name_to_color: { '--primary': '#000000', '--secondary': '#000000', '--tertiary': '#808080', '--background': '#ffffff' } },
   { name: 'dark', name_to_color: { '--primary': '#ffffff', '--secondary': '#ffffff', '--tertiary': '#8c8c8c', '--background': '#000000' } },
   { name: 'sepia', name_to_color: { '--primary': '#3b2f1e', '--secondary': '#3b2f1e', '--tertiary': '#9a8b73', '--background': '#f4ecd8' } },
@@ -304,14 +304,9 @@
         {inverted} oninverted={setInverted} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
         {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
         {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument} />
-      <ViewToggle label="Sheet" shortcut="s" on={showSheet} disabled={settingsOpen} ontoggle={() => toggleView('sheet')}>sheet</ViewToggle>
-      <ViewToggle label="Editor" shortcut="w" on={showEditor} disabled={settingsOpen} ontoggle={() => toggleView('editor')}>editor</ViewToggle>
-      <ViewToggle label="Keyboard" shortcut="k" on={showKeyboard} disabled={settingsOpen} ontoggle={() => toggleView('keyboard')}>
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <rect x="2.5" y="6" width="19" height="12" rx="1" />
-          <path d="M6 9.5h1M9.5 9.5h1M13 9.5h1M16.5 9.5h1M6 12.5h1M9.5 12.5h1M13 12.5h1M16.5 12.5h1M8 15.5h8" stroke-linecap="round" />
-        </svg>
-      </ViewToggle>
+      <ViewToggle label="sheet" shortcut="s" on={showSheet} disabled={settingsOpen} ontoggle={() => toggleView('sheet')} />
+      <ViewToggle label="editor" shortcut="w" on={showEditor} disabled={settingsOpen} ontoggle={() => toggleView('editor')} />
+      <ViewToggle label="keyboard" shortcut="k" on={showKeyboard} disabled={settingsOpen} ontoggle={() => toggleView('keyboard')} />
       {#if showSheet}
         {#if playback}
           <PlaybackMenu disabled={settingsOpen} speed={playbackSpeed} onspeed={setPlaybackSpeed} onpick={() => { picking = true; }} />

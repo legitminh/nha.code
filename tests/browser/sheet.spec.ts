@@ -2,11 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 
 /** Opens Settings → Keyboard or Settings → Sheet. */
 async function paneMenu(page: Page, pane: 'Keyboard' | 'Sheet') {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: new RegExp(`${pane} pane$`) }).click();
+  await page.getByRole('button', { name: 'settings', exact: true }).click();
+  await page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: new RegExp(`${pane} pane$`) }).click();
 }
 async function closeSettings(page: Page) {
-  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const settings = page.getByRole('button', { name: 'settings', exact: true });
   for (let i = 0; i < 5 && await settings.getAttribute('aria-expanded') === 'true'; i++) await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 }
@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
 test('sheet and keyboard toggles show the screens side by side', async ({ page }) => {
   const main = page.getByRole('main');
   await expect(main).toHaveAttribute('data-views', 'keyboard');
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   await expect(main).toHaveAttribute('data-views', 'keyboard sheet');
   const keyboard = (await page.getByRole('region', { name: 'Keyboard', exact: true }).boundingBox())!;
   const sheet = (await page.getByRole('region', { name: 'Sheet', exact: true }).boundingBox())!;
@@ -37,7 +37,7 @@ test('sheet and keyboard toggles show the screens side by side', async ({ page }
 
 test('a narrow toolbar wraps whole items onto new rows instead of squeezing them', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const boxes = await page.locator('.settings-bar > *').evaluateAll((items) => items.map((item) => {
     const box = item.getBoundingClientRect();
     return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, natural: item.scrollWidth };
@@ -63,8 +63,8 @@ test('a narrow toolbar wraps whole items onto new rows instead of squeezing them
 });
 
 test('Für Elise renders as wrapped streams of hex digits with octave lines', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
   await expect(page.locator('.song-select > button', { hasText: 'Für Elise' })).toBeVisible();
   await expect(page.locator('[data-song="fur-elise"]')).toBeVisible();
   const streams = page.locator('.sheet-stream');
@@ -92,7 +92,7 @@ test('Für Elise renders as wrapped streams of hex digits with octave lines', as
 });
 
 test('min-box increases and decreases like Keyflow and drives every font size', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const sizes = () => page.evaluate(() => {
     const px = (selector: string) => parseFloat(getComputedStyle(document.querySelector(selector)!).fontSize);
     return { box: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--min-box')),
@@ -103,7 +103,7 @@ test('min-box increases and decreases like Keyflow and drives every font size', 
   expect(initial.box).toBe(48);
   expect(initial.toggle).toBeCloseTo(38.4);
   expect(initial.note).toBeCloseTo(38.4);
-  await page.getByRole('button', { name: /Settings/ }).click();
+  await page.getByRole('button', { name: 'settings', exact: true }).click();
   await page.getByRole('button', { name: /Decrease/ }).click();
   await expect(page.getByText('Min box: 38px')).toBeVisible();
   const smaller = await sizes();
@@ -119,9 +119,9 @@ test('min-box increases and decreases like Keyflow and drives every font size', 
 });
 
 test('song menu sits on the toolbar and keyboard margins are min-box number fields', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const song = (await page.locator('.song-select > button', { hasText: 'Für Elise' }).boundingBox())!;
-  const settings = (await page.getByRole('button', { name: /Settings/ }).boundingBox())!;
+  const settings = (await page.getByRole('button', { name: 'settings', exact: true }).boundingBox())!;
   expect(Math.abs(song.y + song.height / 2 - (settings.y + settings.height / 2))).toBeLessThan(4);
 
   await paneMenu(page, 'Keyboard');
@@ -144,8 +144,8 @@ test('song menu sits on the toolbar and keyboard margins are min-box number fiel
 });
 
 test('Settings switches the sheet between native and Keyflow lockstep scrolling', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
   await expect(page.locator('.sheet-note').first()).toBeVisible();
   // Keyflow's Camera marks native scrolling with .native-scroll; lockstep paging drops it.
   const viewport = page.locator('.sheet-scroll .viewport');
@@ -171,8 +171,8 @@ test('Settings switches the sheet between native and Keyflow lockstep scrolling'
 });
 
 test('sheet line widths are adjustable and every setting survives closing the app', async ({ page, context }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /Settings/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.getByRole('button', { name: 'settings', exact: true }).click();
   await page.getByRole('button', { name: /Decrease/ }).click();
   await closeSettings(page);
   await paneMenu(page, 'Keyboard');
@@ -221,7 +221,7 @@ test('key text and borders take their octave color and a min-box border width fr
 });
 
 test('the song screen searches by name and filters by tags, with Keyflow shortcuts', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   await page.keyboard.press('m');
   // The search box is Keyflow's TextBox: the screen opens with its shortcuts live, / starts typing, Escape stops.
   const search = page.getByRole('textbox', { name: 'Search songs' });
@@ -264,7 +264,7 @@ test('the song screen searches by name and filters by tags, with Keyflow shortcu
 });
 
 test('Settings can show the left and right hands as separate streams', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   await expect(page.locator('.sheet-stream').first()).toHaveAttribute('data-hand', 'both');
   await paneMenu(page, 'Sheet');
   await page.getByRole('button', { name: /Hands: Together/ }).click();
@@ -288,7 +288,7 @@ test('Settings can show the left and right hands as separate streams', async ({ 
 });
 
 test('score markings sit above the first stream, and order inversion flips each stream', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const system = page.locator('.sheet-stream-box').first();
   // Für Elise opens at f=0.722 (measures per second), piano; time signatures are left out.
   // The source marks ♩=100 in 3/8, far too fast; songs.json scales it to a usual Poco moto (♩=65 is 0.722 measures a second).
@@ -326,7 +326,7 @@ test('score markings sit above the first stream, and order inversion flips each 
 test('Settings offers Keyflow themes', async ({ page }) => {
   const background = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--background').trim());
   expect(await background()).toBe('#ffffff');
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'settings', exact: true }).click();
   await page.locator('.theme-setting button').click();
   await expect.poll(background).toBe('#000000');
   await page.reload();
@@ -336,7 +336,7 @@ test('Settings offers Keyflow themes', async ({ page }) => {
 test('markings stay inside the line', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('nhacode:song', '"symphony-5"'));
   await page.reload();
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   await expect(page.locator('.sheet-mark').first()).toBeVisible();
   for (const marks of await page.locator('.sheet-marks').all()) {
     const line = (await marks.boundingBox())!;
@@ -355,8 +355,8 @@ test('sheet playback plays, pauses, seeks to a clicked measure, and is configura
     AudioBufferSourceNode.prototype.start = function(...args) { probe.starts++; return Reflect.apply(start, this, args); };
   });
   await page.reload();
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
   // The play button sits before the song title, which is a 16-character Keyflow BoundedText.
   const play = page.locator('.play-toggle');
   const title = page.locator('.song-select .keyflow-bounded-text');
@@ -395,12 +395,15 @@ test('sheet playback plays, pauses, seeks to a clicked measure, and is configura
 });
 
 test('playback menu picks a start measure, and the metronome runs with saved settings', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
-  // Toolbar order: playback menu, play, song title, metronome menu, metronome toggle.
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
+  // Toolbar order: playback menu, play, song title, metronome menu, metronome toggle, in reading
+  // order (the toolbar wraps whole items onto further rows).
   const order = await page.locator('.settings-bar').evaluate((bar) =>
-    ['.playback-menu', '.play-toggle', '.song-select', '.metronome-menu', '.metronome-toggle']
-      .map((selector) => bar.querySelector(selector)!.getBoundingClientRect().x));
+    ['.playback-menu', '.play-toggle', '.song-select', '.metronome-menu', '.metronome-toggle'].map((selector) => {
+      const box = bar.querySelector(selector)!.getBoundingClientRect();
+      return Math.floor((box.top + box.height / 2) / 48) * 100000 + box.x; // row (48px min-box), then x
+    }));
   expect([...order].sort((a, b) => a - b)).toEqual(order);
 
   await page.keyboard.press('o');
@@ -462,7 +465,7 @@ test('playback menu picks a start measure, and the metronome runs with saved set
 test('articulations show above notes (arpeggios left of chords) and can be turned off', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('nhacode:song', '"symphony-5"'));
   await page.reload();
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const accent = page.locator('.articulations[data-art~="accent"]').first();
   await expect(accent).toBeAttached();
   // The accent sits directly above its digit.
@@ -484,7 +487,7 @@ test('articulations show above notes (arpeggios left of chords) and can be turne
 });
 
 test('the sustain pedal shows as its own stream only when the score has pedal marks', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const system = page.locator('.sheet-stream-box').first();
   await expect(system.locator('.sheet-pedal')).toHaveCount(1);
   const below = await system.evaluate((box) => [...box.children].map((child) => child.classList.contains('sheet-pedal') ? 'pedal' : child.classList.contains('sheet-hands') ? 'music' : 'other'));
@@ -503,7 +506,7 @@ test('the sustain pedal shows as its own stream only when the score has pedal ma
 });
 
 test('playback and metronome menus have Keyflow speed sliders that are remembered', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   await page.keyboard.press('o');
   const playbackSpeed = page.getByRole('slider', { name: 'Playback speed' });
   await expect(playbackSpeed).toHaveAttribute('aria-valuenow', '1');
@@ -525,7 +528,7 @@ test('playback and metronome menus have Keyflow speed sliders that are remembere
 test('modifiers get their own room above (or below) the digit, whatever the order', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('nhacode:song', '"nocturne-op9-2"'));
   await page.reload();
-  await page.getByRole('button', { name: /^Sheet/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
   const relation = () => page.locator('.articulations[data-art~="grace"]').first().evaluate((group) => {
     const digit = group.previousElementSibling!.getBoundingClientRect();
     const mark = group.getBoundingClientRect();
@@ -555,8 +558,8 @@ test('modifiers get their own room above (or below) the digit, whatever the orde
 });
 
 test('autoscroll keeps the playback line at the top of the view', async ({ page }) => {
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
   // Move the playhead to a measure far down the sheet (clicking it), with the view at the top.
   await expect(page.locator('.sheet-measure[data-index="60"]').first()).toBeAttached();
   await page.locator('.sheet-measure[data-index="60"]').first().dispatchEvent('click');
@@ -574,8 +577,8 @@ test('autoscroll keeps the playback line at the top of the view', async ({ page 
 test('export panel downloads an A4 PDF with whole stream lines per page', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('nhacode:sheet:separate-hands', 'true'));
   await page.reload();
-  await page.getByRole('button', { name: /^Sheet/ }).click();
-  await page.getByRole('button', { name: /^Keyboard/ }).click();
+  await page.locator('.view-toggle[data-view="sheet"] button').click();
+  await page.locator('.view-toggle[data-view="keyboard"] button').click();
   await expect(page.locator('.sheet-stream-box').first()).toBeVisible();
   await page.keyboard.press('e');
   const summary = page.locator('.export-summary');

@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Keyboard settings live in Settings → Keyboard; Escape steps out one menu level at a time.
 const keyboardMenu = (page: Page) =>
-  page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /Keyboard pane$/ }).click();
+  page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /Keyboard pane$/ }).click();
 async function closeSettings(page: Page) {
-  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const settings = page.getByRole('button', { name: 'settings', exact: true });
   for (let i = 0; i < 4 && await settings.getAttribute('aria-expanded') === 'true'; i++) await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 }
@@ -44,7 +44,7 @@ test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', a
   await expect(page.locator('.piano-matrix .keyflow-key')).toHaveCount(96);
   await expect(page.locator('button')).toHaveCount(100); // 96 keys, settings and the three view toggles
   await expect(page.locator('header, footer, select, h1, h2, .shortcut')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'settings', exact: true })).toHaveCount(0);
   for (const selector of ['link[rel="icon"]']) {
     const href = await page.locator(selector).getAttribute('href');
     const resource = await page.request.get(new URL(href!, page.url()).href);
@@ -52,7 +52,7 @@ test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', a
   }
   for (const transposed of [false, true]) {
     if (transposed) {
-      await page.getByRole('button', { name: /Settings/ }).click();
+      await page.getByRole('button', { name: 'settings', exact: true }).click();
       await keyboardMenu(page);
       await page.getByRole('button', { name: /Transpose display/ }).click();
       await closeSettings(page);
@@ -97,7 +97,7 @@ test('all 96 Keyflow keys fit desktop and mobile viewports without scrolling', a
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(await page.locator('.piano-cell button').first().evaluate((button) => getComputedStyle(button).fontSize)).toBe('48px');
   await page.screenshot({ path: 'test-results/nhacode-transposed.png' });
-  await page.getByRole('button', { name: /Settings/ }).click();
+  await page.getByRole('button', { name: 'settings', exact: true }).click();
   await keyboardMenu(page);
   await page.getByRole('button', { name: /Transpose display/ }).click();
   await closeSettings(page);
@@ -108,11 +108,11 @@ test('settings transposes display while preserving pitches and releases active n
   await page.locator('[data-note="3-0"] button').focus();
   await page.keyboard.down('Enter');
   await expect(page.locator('.sounding')).toHaveCount(1);
-  const settings = page.getByRole('button', { name: /Settings/ });
+  const settings = page.getByRole('button', { name: 'settings', exact: true });
   await settings.click();
   await expect(page.locator('.sounding')).toHaveCount(0);
   await page.keyboard.up('Enter');
-  await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'settings', exact: true })).toBeVisible();
   await keyboardMenu(page);
   await page.getByRole('button', { name: /Transpose display/ }).click();
   await expect(page.locator('.piano-row')).toHaveCount(8);
@@ -120,7 +120,7 @@ test('settings transposes display while preserving pitches and releases active n
   expect(await page.locator('.piano-cell').evaluateAll((cells) => cells.map((cell) => Number((cell as HTMLElement).dataset.midi))))
     .toEqual(Array.from({ length: 96 }, (_, index) => 21 + index));
   await closeSettings(page);
-  await expect(page.getByRole('region', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'settings', exact: true })).toHaveCount(0);
   const first = (await page.locator('[data-note="0-0"]').boundingBox())!;
   const next = (await page.locator('[data-note="0-1"]').boundingBox())!;
   const octave = (await page.locator('[data-note="1-0"]').boundingBox())!;
@@ -138,7 +138,7 @@ test('settings transposes display while preserving pitches and releases active n
   await closeSettings(page);
   await expect(page.locator('.piano-row')).toHaveCount(12);
   await expect(page.locator('.piano-row').first().locator('.piano-cell')).toHaveCount(8);
-  await expect(page.getByRole('region', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'settings', exact: true })).toHaveCount(0);
 });
 
 test('octave endpoint inputs filter digits and apply the playable range on Enter or blur', async ({ page, browserName }) => {
@@ -158,7 +158,7 @@ test('octave endpoint inputs filter digits and apply the playable range on Enter
   expect(await page.locator('.piano-cell').evaluateAll((cells) => [...new Set(cells.map((cell) => cell.getAttribute('data-note')!.split('-')[0]))]))
     .toEqual(['6', '7']);
   await activate(page.getByRole('region', { name: 'Keyboard pane', exact: true }).getByRole('button', { name: /back$/ }));
-  await activate(page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /back$/ }));
+  await activate(page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/ }));
   // A key needs a held press to sound; an instant click releases before audio starts.
   const key = page.locator('[data-note="7-11"] button');
   if (browserName === 'webkit') {
@@ -317,12 +317,10 @@ test('touch glides across keys under implicit capture and stops on lift', async 
   expect(await page.evaluate(() => (window as any).__audioProbe.stops)).toBe(3);
 });
 
-test('settings reveal Escape on hover and nested SubKeyframes return one level at a time', async ({ page }) => {
-  const settings = page.getByRole('button', { name: 'Settings', exact: true });
-  const shortcut = page.locator('.settings-menu > .subkeyframe-trigger .route');
-  await expect(shortcut).toBeHidden();
-  await settings.hover();
-  await expect(shortcut).toBeVisible();
+test('settings is a regular Keyflow button with its keypath and nested SubKeyframes return one level at a time', async ({ page }) => {
+  const settings = page.getByRole('button', { name: 'settings', exact: true });
+  // On a computer Keyflow shows keypaths: Escape stands in front of "settings", no hover needed.
+  await expect(page.locator('.settings-menu > .subkeyframe-trigger .route')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
   await keyboardMenu(page);
@@ -341,7 +339,7 @@ test('settings reveal Escape on hover and nested SubKeyframes return one level a
   await settings.click();
   await page.mouse.click(1000, 10);
   await expect(settings).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /back$/ }).click();
+  await page.getByRole('region', { name: 'settings', exact: true }).getByRole('button', { name: /back$/ }).click();
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
 });
 

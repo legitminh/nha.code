@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, SubKeyframe, ThemeToggle, interaction, lockstep_scrolling, min_box } from '@legitminh/keyflow';
+  import { Button, SubKeyframe, ThemeToggle, interaction, keypath_visibility, lockstep_scrolling, min_box } from '@legitminh/keyflow';
   import { instruments } from './audio/instruments';
   import { parseOctaveRange } from './notes';
   import { MARGIN_MAX, MARGIN_STEP, SIDES, type Margins, type Side } from './margins';
@@ -99,18 +99,12 @@
   const gesture = { on_pressed_up: (event: { cancelled: boolean }) => { if (!event.cancelled) onactivate?.(); } };
 </script>
 
-  <SubKeyframe label="Settings" enterTrigger="esc" class="settings-menu" bind:open
+  <SubKeyframe label="settings" enterTrigger="esc" class="settings-menu" bind:open
     onopen={() => {
       const endpoints = range.match(/\d+/g)!;
       [lower, upper] = endpoints;
       rangeError = '';
     }} onclose={applyRange}>
-    {#snippet triggerContent()}
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-        <path stroke-linejoin="round" d="m9.5 3-.6 2.1-1.6.9-2.1-.5L2.7 9.8l1.5 1.6v1.8l-1.5 1.6 2.5 4.3 2.1-.5 1.6.9.6 2.1h5l.6-2.1 1.6-.9 2.1.5 2.5-4.3-1.5-1.6v-1.8l1.5-1.6-2.5-4.3-2.1.5-1.6-.9L14.5 3z" />
-        <circle cx="12" cy="12.2" r="3" />
-      </svg>
-    {/snippet}
     {#snippet children(menu)}
       <div class="menu-gesture" use:interaction={gesture}>
       <!-- Settings for the keyboard pane -->
@@ -184,6 +178,10 @@
         <Button on_close={() => zoom(-1)} disabled={min_box.value <= 12}>Decrease</Button>
       </div>
       <div class="theme-setting"><span>Theme:</span> <ThemeToggle /></div>
+      <!-- Keypaths (shortcut labels): Keyflow shows them on computers and hides them on touch-first
+           devices until the user chooses here; Keyflow remembers the choice. -->
+      <div class="keypath-setting"><span>Keypaths:</span>
+        <Button on_close={() => keypath_visibility.toggle()}>{keypath_visibility.visible ? 'shown' : 'hidden'}</Button></div>
       </div>
     {/snippet}
   </SubKeyframe>

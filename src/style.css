@@ -47,33 +47,8 @@ main.transposed { --rows: 8; --columns: 12; }
    whole items wrap onto the next row instead of shrinking into each other. */
 .settings-bar > * { flex: none; }
 
-.view-toggle > button { display: flex; align-items: center; }
-.view-toggle .button { position: relative; }
-.view-toggle .button .content.content {
-  display: flex;
-  align-items: center;
-  height: var(--min-box);
-  padding: 0 calc(var(--min-box) / 4);
-  box-sizing: border-box;
-  border: 1px solid var(--primary);
-  border-radius: .25rem;
-  color: var(--primary);
-  background: var(--background);
-  font: var(--text-size) / var(--min-box) var(--font-mono);
-}
-.view-toggle.on .button .content.content { color: var(--background); background: var(--primary); }
-.view-toggle-content { display: flex; align-items: center; }
-/* Like the settings icon, the shortcut appears on hover or focus. */
-.view-toggle .route {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
-  visibility: hidden;
-  pointer-events: none;
-  background: var(--background);
-}
-.view-toggle > button:hover .route, .view-toggle > button:focus-visible .route { visibility: visible; }
+/* Toolbar buttons (settings, sheet, editor, keyboard): regular Keyflow buttons, keypath in front. */
+.view-toggle .button .content, .settings-menu > .subkeyframe-trigger .content { background: transparent; }
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -128,29 +103,7 @@ main.transposed { --rows: 8; --columns: 12; }
 .song-results .content { display: flex; flex-wrap: wrap; column-gap: 1ch; }
 .song-meta { color: var(--tertiary); }
 
-.settings-menu > .subkeyframe-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--min-box);
-  height: var(--min-box);
-  color: var(--primary);
-  font-size: var(--text-size);
-  line-height: var(--min-box);
-}
-
-.settings-menu > .subkeyframe-trigger .button { position: relative; }
-.settings-menu > .subkeyframe-trigger .content { display: flex; align-items: center; background: transparent; }
-.settings-menu > .subkeyframe-trigger .route {
-  position: absolute;
-  top: 0;
-  right: 0;
-  visibility: hidden;
-  pointer-events: none;
-  background: var(--background);
-}
-.settings-menu > .subkeyframe-trigger:hover .route,
-.settings-menu > .subkeyframe-trigger:focus-visible .route { visibility: visible; }
+.settings-menu > .subkeyframe-trigger { white-space: nowrap; }
 
 /* Every menu (settings, song, playback, metronome, export) is a Keyflow overlay page.
    Keyflow moves it to <body>, so it is styled by .subkeyframe-overlay, not its trigger's class. */
@@ -201,7 +154,6 @@ main.transposed { --rows: 8; --columns: 12; }
   font: inherit;
 }
 .range-error { margin: .25rem 0 0; font-size: var(--text-size); line-height: var(--min-box); }
-.settings-menu > .subkeyframe-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 
 main .piano-matrix.keyflow-keyboard {
   flex: 1;
@@ -243,10 +195,9 @@ main .piano-matrix.keyflow-keyboard {
   -webkit-user-select: none;
 }
 
-.settings-menu > .subkeyframe-trigger svg, .view-toggle svg { width: var(--text-size); height: var(--text-size); }
 
-.theme-setting { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
-.theme-setting button { flex: 1; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
+.theme-setting, .keypath-setting { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
+.theme-setting button, .keypath-setting button { flex: 1; border: 1px solid currentColor; padding: 0 calc(var(--min-box) / 4); }
 
 /* Toolbar menus (playback, metronome, export): a text trigger that opens an overlay page. */
 .toolbar-menu { position: relative; }

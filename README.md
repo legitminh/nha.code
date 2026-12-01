@@ -28,12 +28,16 @@ Requires Node 22.18+ (Node 24 recommended). Open the local URL printed by Vite.
 - Every font size follows Keyflow's `--min-box` (glyphs at 0.8 box, one box per
   line). **Settings → Min box** has Increase and Decrease buttons that scale it by
   1.25, like Keyflow's zoom, between 12 and 160 px; Keyflow remembers the value.
-- The settings icon at the top left opens with a click or **Escape**; its shortcut
-  appears on hover or keyboard focus. Settings has a **Keyboard pane** submenu
+- **settings**, at the top left, is a regular Keyflow button: it opens with a click or
+  **Escape**, shown by its keypath in front. Settings has a **Keyboard pane** submenu
   (instrument, octave range, transpose, key border width and margins), a **Sheet
   pane** submenu (hands, order, lockstep scrolling, line widths), and the shared
-  min-box and Keyflow **Theme** (light, dark, sepia) controls, all built with
+  min-box, Keyflow **Theme** (light, dark, sepia) and **Keypaths** controls, all built with
   Keyflow's `SubKeyframe`, `Button`, `ThemeToggle` and interaction action.
+- **Keypaths** shows or hides the shortcut labels in front of every Keyflow button. The default
+  follows the device (Keyflow's `keypathVisible: 'auto'`): shown on computers with a mouse and
+  keyboard, hidden on phones and tablets. Once chosen here, Keyflow remembers the choice; shortcuts
+  keep working while the labels are hidden.
 - **Keyboard pane → Key border** and **Margins** are number fields in min-box units:
   border width 0–0.25 (default 0.04), margins 0–10 in steps of 0.25. Keys shrink
   to fit.
@@ -59,9 +63,9 @@ Requires Node 22.18+ (Node 24 recommended). Open the local URL printed by Vite.
 
 ### Sheet screen
 
-The top bar has three Keyflow toggles: **sheet** (shortcut S), **editor** (W) and the
-keyboard icon (shortcut K). Each screen can be on or off; screens that are on sit side
-by side. The choice is remembered per browser. While the sheet is on, the toolbar
+The top bar has three toggles, regular Keyflow buttons like the rest of the toolbar:
+**sheet** (shortcut S), **editor** (W) and **keyboard** (K), each marked ✓ while its screen is
+shown. Each screen can be on or off; screens that are on sit side by side. The choice is remembered per browser. While the sheet is on, the toolbar
 also shows a **▶/⏸** play button (P) and the song title, a 16-character Keyflow
 `BoundedText` that scrolls itself in a loop when longer (no scrollbar); the title (M) opens the song screen.
 
