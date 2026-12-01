@@ -96,7 +96,7 @@ main.transposed { --rows: 8; --columns: 12; }
   flex-direction: column;
   container-type: size;
 }
-.sheet-view { overflow: hidden; }
+.sheet-view, .editor-view { overflow: hidden; }
 .song-select { position: relative; }
 .song-select > .subkeyframe-trigger { white-space: nowrap; }
 .song-select > .subkeyframe-trigger .content { background: transparent; }

@@ -6,6 +6,7 @@
   import Settings from './lib/Settings.svelte';
   import ViewToggle from './lib/ViewToggle.svelte';
   import Sheet from './lib/sheet/Sheet.svelte';
+  import EditorPane from './lib/editor/EditorPane.svelte';
   import SongMenu from './lib/sheet/SongMenu.svelte';
   import PlayButton from './lib/sheet/PlayButton.svelte';
   import { Player } from './lib/sheet/player.svelte';
@@ -38,6 +39,8 @@
   let transposed = $state(readPref('transposed', false, isBoolean));
   let showKeyboard = $state(readPref('view:keyboard', true, isBoolean));
   let showSheet = $state(readPref('view:sheet', false, isBoolean));
+  let showEditor = $state(readPref('view:editor', false, isBoolean));
+  let editorPane = $state<EditorPane>();
   let margins = $state(loadMargins());
   let lineWidths = $state(loadLineWidths());
   let keyBorder = $state(loadKeyBorder());
@@ -91,6 +94,8 @@
 
   async function press(source: string, note: PianoNote) {
     if (settingsOpen || held.has(source)) return;
+    // The keyboard pane writes into the editor while it is in insert mode.
+    if (showEditor && editorPane?.writing()) editorPane.writeKey(note.midi);
     held = new Map(held).set(source, note);
     try {
       await engine.unlock();
@@ -167,10 +172,22 @@
     writePref('song', id);
   }
 
-  function toggleView(view: 'keyboard' | 'sheet') {
+  function toggleView(view: 'keyboard' | 'sheet' | 'editor') {
     if (view === 'keyboard') { stopAll(); showKeyboard = !showKeyboard; }
-    else showSheet = !showSheet;
-    writePref(`view:${view}`, view === 'keyboard' ? showKeyboard : showSheet);
+    else if (view === 'sheet') showSheet = !showSheet;
+    else showEditor = !showEditor;
+    writePref(`view:${view}`, view === 'keyboard' ? showKeyboard : view === 'sheet' ? showSheet : showEditor);
+  }
+
+  /** The editor sounds each note it writes, briefly, with the keyboard's instrument. */
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  function previewNote(midi: number) {
+    void engine.unlock().then(() => {
+      clearTimeout(previewTimer);
+      engine.noteOff('editor:preview');
+      engine.noteOn('editor:preview', midi);
+      previewTimer = setTimeout(() => engine.noteOff('editor:preview'), 300);
+    }).catch(() => {});
   }
 
   function setTransposed(value: boolean) {
@@ -272,7 +289,7 @@
 ] }}>
   <main class:transposed aria-label="Piano keyboard" aria-busy={status === 'loading'}
     data-audio-state={status} data-instrument={instrumentId} data-range={range}
-    data-views={[showKeyboard && 'keyboard', showSheet && 'sheet'].filter(Boolean).join(' ')}
+    data-views={[showKeyboard && 'keyboard', showSheet && 'sheet', showEditor && 'editor'].filter(Boolean).join(' ')}
     use:interaction={{ on_pressed_down: pointerDown, on_pressed_up: pointerUp,
       on_cursor_exit: (event) => { if (event.pointer_type !== 'touch') releaseMouse(); } }}
     style:--key-border={keyBorder} style:--rows={transposed ? octaves.length : 12} style:--columns={transposed ? 12 : octaves.length}>
@@ -285,6 +302,7 @@
         {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
         {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument} />
       <ViewToggle label="Sheet" shortcut="s" on={showSheet} disabled={settingsOpen} ontoggle={() => toggleView('sheet')}>sheet</ViewToggle>
+      <ViewToggle label="Editor" shortcut="w" on={showEditor} disabled={settingsOpen} ontoggle={() => toggleView('editor')}>editor</ViewToggle>
       <ViewToggle label="Keyboard" shortcut="k" on={showKeyboard} disabled={settingsOpen} ontoggle={() => toggleView('keyboard')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <rect x="2.5" y="6" width="19" height="12" rx="1" />
@@ -318,6 +336,10 @@
             {/each}
           </KeyboardDisplay>
         </section>
+      {/if}
+      {#if showEditor}
+        <div class="editor-view"><EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} disabled={settingsOpen}
+          onpreview={previewNote} /></div>
       {/if}
       {#if showSheet}
         <div class="sheet-view"><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {inverted} {articulations} {modifierPosition} {pedalPosition}

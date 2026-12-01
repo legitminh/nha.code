@@ -108,6 +108,7 @@ export type GridMeasure = Omit<SongMeasure, 'levels' | 'notes'> & {
 
 export function onGrid(measure: SongMeasure): GridMeasure {
   const used = new Set<number>([measure.resolution]);
+  for (const resolutions of Object.values(measure.levels ?? {})) for (const r of resolutions ?? []) if (r) used.add(r);
   for (const note of measure.notes) used.add(noteResolution(measure, note));
   const grid = [...used].reduce(lcm, 1);
   const finest = Math.max(...used);

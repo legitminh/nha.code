@@ -1,0 +1,100 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function type(page: Page, ...keys: string[]) {
+  for (const key of keys) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(40);
+  }
+}
+const notes = (page: Page) => page.locator('.editor-stream .sheet-note').evaluateAll((els) =>
+  els.map((e) => `${e.textContent}@${(e as SVGElement).dataset.midi}/${(e as SVGElement).dataset.line}`));
+/** Types into a focused Keyflow NumberBox and applies it. */
+async function enterNumber(page: Page, value: string) {
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type(value);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+}
+
+test('the editor pane opens in insert mode with one measure and writes notes by resolution', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('w');
+  const editor = page.locator('.editor-screen');
+  await expect(editor).toHaveAttribute('data-mode', 'insert');
+  await expect(editor).toHaveAttribute('data-focused', 'true');
+  await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '1');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
+  // f shows like a tempo marking.
+  await expect(editor.locator('.sheet-mark').first()).toHaveText('f=0.5');
+  // 3 - a b fills the four cells of measure 1; the next cell is in a new measure 2.
+  await type(page, '3', '-', 'a', 'b');
+  expect(await notes(page)).toEqual(['3@72/0', 'a@79/0', 'b@80/0']);
+  await expect(editor.locator('.hold')).toHaveCount(1);
+  await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '2');
+  // While the editor has the keyboard, app shortcuts (k toggles the keyboard pane) do not fire: k raises the octave.
+  await type(page, 'k');
+  await expect(editor).toHaveAttribute('data-octave', '5');
+  await expect(page.locator('.keyboard-view')).toHaveCount(1);
+});
+
+test('octave keys, stacking a higher line and the octave invariant', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('w');
+  // o 5 4: octave 5, then 4. j lowers to 4.
+  await type(page, 'o', '5', '4', 'j', '3');
+  expect(await notes(page)).toEqual(['4@85/0', '3@72/0']);
+  // Default order: octave 0 is at the top, so the higher line is below: Down makes it.
+  await type(page, 'ArrowLeft', 'ArrowDown', '3');
+  // 3 on 3 goes up an octave, and the cursor drops back to line 0 past the stack.
+  expect(await notes(page)).toContain('3@84/1');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '2');
+});
+
+test('the keyboard pane writes into the editor in its own octave', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('w');
+  await page.locator('[data-note="2-7"]').click();
+  expect(await notes(page)).toEqual(['7@52/0']);
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '2');
+});
+
+test('normal mode: line resolution, measure frequency, two streams, export and reload', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('w');
+  await type(page, '0', '1', '2', '3', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowDown', 'Escape');
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-mode', 'normal');
+  // A triplet line over the quarters: rl sets the line's own resolution.
+  await type(page, 'r', 'l');
+  await enterNumber(page, '3');
+  await type(page, 'i', '7', '8', '9');
+  expect((await notes(page)).filter((note) => note.endsWith('/1'))).toEqual(['7@76/1', '8@77/1', '9@78/1']);
+  // f sets measures per second for this measure.
+  await type(page, 'Escape', 'g');
+  await enterNumber(page, '1');
+  // Jumping to a measure opens the line field next; Escape keeps the line.
+  await expect(page.locator('.editor-info textarea:focus, .editor-info input:focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  // Keyflow drops a key pressed in the same instant a field closes; people do not type that fast.
+  await page.waitForTimeout(150);
+  await type(page, 'f');
+  await enterNumber(page, '0.25');
+  await expect(page.locator('.editor-screen .sheet-mark').first()).toHaveText('f=0.25');
+  // Two streams; s switches to the left hand.
+  await type(page, 'h', 's', 'i', 'b', 'Escape');
+  await expect(page.locator('.editor-stream')).toHaveCount(2);
+  const download = page.waitForEvent('download');
+  await type(page, 'p');
+  await page.getByRole('button', { name: /export json/ }).click();
+  const file = await download;
+  const song = JSON.parse(await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8')));
+  expect(song.version).toBe(2);
+  expect(song.measures[0]).toMatchObject({ resolution: 4, f: 0.25, levels: { right: [0, 3] } });
+  expect(song.measures[0].notes.filter((note: { level?: number }) => note.level === 1).map((note: { at: number }) => note.at)).toEqual([0, 1, 2]);
+  expect(song.measures[0].notes.some((note: { hand?: string }) => note.hand === 'left')).toBe(true);
+  // The project is saved in the browser.
+  await page.reload();
+  await expect(page.locator('.editor-stream')).toHaveCount(2);
+  expect((await notes(page)).length).toBe(8);
+});

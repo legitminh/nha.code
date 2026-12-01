@@ -1,0 +1,438 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { InputFrame, NumberBox, StaticButton, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout } from '../sheet/layout';
+  import type { LineWidths } from '../sheet/lines';
+  import { formatF } from '../sheet/types';
+  import { octaveLineColor } from '../colors';
+  import { readPref, writePref } from '../preferences';
+  import { Editor, MAX_OCTAVE, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+
+  let { lineWidths, inverted = false, simplifyOctaveLine = true, disabled = false, onpreview }: {
+    lineWidths: LineWidths;
+    /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
+    inverted?: boolean;
+    simplifyOctaveLine?: boolean;
+    disabled?: boolean;
+    /** Sound a written note. */
+    onpreview?: (midi: number) => void;
+  } = $props();
+
+  // ── State ────────────────────────────────────────────────────────────────
+  function load(): Project {
+    const saved = readPref<unknown>('editor:project', null, (value): value is unknown => value !== null);
+    if (saved) { try { return parseProject(JSON.stringify(saved)); } catch { /* start fresh */ } }
+    return newProject();
+  }
+  const editor = new Editor(load());
+  /** Bumped after every command: the view reads the (plain) editor model through it. */
+  let version = $state(0);
+
+  function run(command: () => void) {
+    if (disabled) return;
+    command();
+    version++;
+    writePref('editor:project', toSong(editor.project));
+  }
+
+  // The editor owns the keyboard in its own Keyflow input frame: while it is on the stack only
+  // the editor's buttons answer keys. The piano keys are not frame-gated, so they still write.
+  const frame = create_input_frame({ name: 'editor' });
+  const stack = input_frame_manager.stack;
+  const focused = $derived($stack.includes(frame));
+
+  export function focus() {
+    if (focused) return;
+    input_frame_manager.push(frame);
+    run(() => editor.setMode('insert'));
+  }
+  function leave() { frame.deactivate(); }
+  /** Piano keys write while the editor is in insert mode. */
+  export function writing() { return !disabled && editor.mode === 'insert'; }
+  export function writeKey(midi: number) { run(() => { editor.writeKey(midi); }); }
+
+  onMount(() => {
+    focus();
+    return () => frame.deactivate();
+  });
+
+  // ── Commands ─────────────────────────────────────────────────────────────
+  /** Sounds the note just written. */
+  let lastWritten = 0;
+  function preview() { if (lastWritten) onpreview?.(lastWritten); }
+  function write(value: number) {
+    if (editor.pendingOctave) { run(() => editor.digit(value)); return; }
+    let pitch = 0;
+    run(() => { pitch = editor.write(pitchOf(editor.octave, value)); });
+    lastWritten = pitch;
+    preview();
+  }
+  // Up and Down move visually: with the default order (octave 0 on top) up is the lower line.
+  const up = () => run(() => editor.climb(inverted ? 1 : -1));
+  const down = () => run(() => editor.climb(inverted ? -1 : 1));
+
+  let fileInput = $state<HTMLInputElement>();
+  let lineBox = $state<{ enter: () => Promise<void> }>();
+
+  function exportJson() {
+    const song = toSong(editor.project, slug(editor.project.title));
+    const blob = new Blob([JSON.stringify(song, null, 1) + '\n'], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${slug(editor.project.title)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    run(() => { editor.message = `exported ${link.download}`; });
+  }
+  const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
+
+  async function importJson(file: File | undefined) {
+    if (!file) return;
+    try {
+      const project = parseProject(await file.text());
+      if (project.title === 'untitled' || !project.title) project.title = file.name.replace(/\.json$/i, '');
+      run(() => {
+        editor.project = project;
+        editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+        editor.message = `imported ${file.name}`;
+      });
+    } catch (cause) {
+      run(() => { editor.message = `could not import: ${cause instanceof Error ? cause.message : 'unreadable file'}`; });
+    }
+    if (fileInput) fileInput.value = '';
+  }
+
+  function reset() {
+    run(() => {
+      editor.project = newProject();
+      editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+      editor.octave = 4;
+      editor.setMode('insert');
+      editor.message = 'new project';
+    });
+  }
+
+  // ── Layout ───────────────────────────────────────────────────────────────
+  const ROW = $derived(min_box.value);
+  const CELL = $derived(min_box.value / 2);
+  const ORIGIN = $derived(lineWidths.origin * min_box.value);
+  const OCTAVE = $derived(lineWidths.octave * min_box.value);
+  const GAP = $derived(Math.max(4, min_box.value / 8, ORIGIN + 2, OCTAVE + 2));
+  let width = $state(0);
+
+  type View = {
+    systems: { marks: ReturnType<typeof layoutMarks>[number]; hands: { hand: string; stream: StreamLayout; stacked: ReturnType<typeof stackStream> }[] }[];
+    cursor?: { system: number; hand: string; measure: MeasureLayout; from: number; to: number; note: SheetNote };
+  };
+
+  const view = $derived.by((): View => {
+    void version;
+    const song = toSong(editor.project);
+    const columns = Math.max(4, Math.floor((width - 16) / CELL));
+    const systems = layoutSystems(song.measures, columns, editor.project.dual);
+    const { cursor } = editor;
+    const handName = editor.project.dual ? cursor.hand : 'both';
+    let found: View['cursor'];
+    systems.forEach((system, s) => {
+      const stream = system.hands.find((h) => h.hand === handName)?.stream;
+      const measure = stream?.measures.find((m) => m.index === cursor.measure);
+      if (!stream || !measure) return;
+      // The cursor's cell on the measure's grid.
+      const r = editor.resolutionOf();
+      const per = measure.resolution / r;
+      const from = measure.columnOf[cursor.cell * per];
+      const to = measure.columnOf[(cursor.cell + 1) * per - 1] + 1;
+      const cell = editor.cellValue();
+      let note: SheetNote | undefined;
+      if (cell !== null) {
+        note = measure.notes.find((n) => !n.skip && (n.level ?? 0) === cursor.line && n.frame <= from && from < n.frame + n.frames);
+      }
+      if (!note) {
+        // An empty cell: a placeholder slot stacked like a note just above the lines below it,
+        // so the cursor sits where the next note will go.
+        const { lower, upper } = editor.bounds();
+        const midi = lower !== undefined ? lower + .5 : upper !== undefined ? upper - .5 : pitchOf(editor.octave, 0) - .5;
+        const octave = lower !== undefined ? octaveOf(lower) : upper !== undefined ? Math.min(editor.octave, octaveOf(upper)) : editor.octave;
+        note = { octave, digit: '', frame: from, frames: to - from, step: to - from, tied: false, grace: false, skip: false, midi, art: [],
+          level: cursor.line, cursor: true };
+        measure.notes.push(note);
+      }
+      found = { system: s, hand: handName, measure, from, to, note };
+    });
+    const marks = layoutMarks(systems);
+    return {
+      systems: systems.map((system, s) => ({
+        marks: marks[s],
+        hands: (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
+          hand, stream, stacked: stackStream(stream, { row: ROW, mod: 0, gap: GAP }, simplifyOctaveLine),
+        })),
+      })),
+      cursor: found,
+    };
+  });
+
+  const flip = (y: number, height: number) => (inverted ? height - y : y);
+  function offsets(stream: StreamLayout) {
+    let x = 0;
+    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * CELL; return start; });
+  }
+  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * CELL;
+
+  /** Click a measure: the cursor goes to the cell under the pointer, on its line. */
+  function clickMeasure(event: MouseEvent, measure: MeasureLayout, hand: string) {
+    const box = (event.currentTarget as SVGGraphicsElement).getBoundingClientRect();
+    const at = Math.max(0, Math.min(.999999, (event.clientX - box.left) / box.width));
+    run(() => {
+      const target = hand === 'left' ? 'left' : 'right';
+      const lines = editor.stream(measure.index, target).lines;
+      const line = Math.min(editor.cursor.line, lines.length - 1);
+      const r = lineResolution(editor.measure(measure.index), lines[line]);
+      editor.moveTo({ measure: measure.index, hand: target, line, cell: Math.floor(at * r) });
+    });
+    focus();
+  }
+
+  // Keep the cursor in view.
+  let cursorRect = $state<SVGRectElement>();
+  $effect(() => { void version; (cursorRect?.closest('.editor-system') ?? cursorRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+
+  const status = $derived.by(() => {
+    void version;
+    const { cursor, project } = editor;
+    const measure = editor.measure();
+    return {
+      measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
+      cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(), hand: cursor.hand,
+      octave: editor.octave, pending: editor.pendingOctave, mode: editor.mode, message: editor.message, dual: project.dual,
+      title: project.title,
+    };
+  });
+  const DIGITS = Array.from({ length: 12 }, (_, d) => d);
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<section class="editor-screen" aria-label="Editor" data-mode={status.mode} data-focused={focused} data-octave={status.octave}
+  onpointerdown={() => focus()}>
+  <InputFrame {frame}>
+    <div class="editor-toolbar" role="toolbar" aria-label="Editor tools">
+      <span class="editor-mode" data-mode={status.mode}>{status.mode}</span>
+      {#if !focused}
+        <span class="editor-hint">click or press i in the editor to write</span>
+      {:else if status.mode === 'insert'}
+        <!-- Insert mode: every key that writes is a button. -->
+        <div class="editor-group" aria-label="Notes">
+          {#each DIGITS as d}
+            {@const key = d.toString(16)}
+            <span class="editor-key" style:--octave-color={octaveLineColor(status.pending ? d : status.octave)}>
+              <StaticButton keys={key} on_close={() => write(d)}><span class="visually-hidden">{status.pending ? 'octave' : 'note'} </span></StaticButton>
+            </span>
+          {/each}
+        </div>
+        <div class="editor-group">
+          <StaticButton keys="-" on_close={() => run(() => editor.hold())}>hold</StaticButton>
+          <StaticButton keys="space" on_close={() => run(() => editor.rest())}>rest</StaticButton>
+          <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>erase</StaticButton>
+        </div>
+        <div class="editor-group" aria-label="Octave">
+          <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>
+          <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
+          <span class="editor-value" data-field="octave" style:color={octaveLineColor(status.octave)}>{status.octave}</span>
+          <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>raise</StaticButton>
+        </div>
+      {:else}
+        <!-- Normal mode: jump, configure, measures, streams and the project. -->
+        <div class="editor-group">
+          <StaticButton keys="i" on_close={() => run(() => editor.setMode('insert'))}>insert</StaticButton>
+          <StaticButton keys="x" on_close={() => run(() => editor.clear())}>clear</StaticButton>
+          <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
+          <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
+          <StaticButton keys="h" on_close={() => run(() => editor.toggleDual())}>{status.dual ? 'one stream' : 'two streams'}</StaticButton>
+          {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
+          <SubKeyframe label="project" enterTrigger="p" class="toolbar-menu editor-project" items={[
+            { label: 'new project', on_select: reset },
+            { label: 'import json', on_select: () => fileInput?.click() },
+            { label: 'export json', on_select: exportJson },
+          ]} />
+        </div>
+      {/if}
+      <div class="editor-group" aria-label="Cursor">
+        <StaticButton keys="arrowleft" on_close={() => run(() => editor.step(-1))}><span class="visually-hidden">left</span></StaticButton>
+        <StaticButton keys="arrowright" on_close={() => run(() => editor.step(1))}><span class="visually-hidden">right</span></StaticButton>
+        <StaticButton keys="arrowup" on_close={up}><span class="visually-hidden">up</span></StaticButton>
+        <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
+        {#if focused}
+          <StaticButton keys="escape" on_close={() => (status.mode === 'insert' ? run(() => editor.setMode('normal')) : leave())}>
+            {status.mode === 'insert' ? 'normal' : 'leave'}</StaticButton>
+        {/if}
+      </div>
+    </div>
+    <div class="editor-info" role="status">
+      {#if focused && status.mode === 'normal'}
+        <!-- Fields that configure: each opens with its key, Enter or Escape applies. -->
+        <label>measure <NumberBox label="measure" value={status.measure} min={1} max={Math.max(2, status.measures)} enterTrigger="g"
+          onchange={(value) => { run(() => editor.jump(value)); void lineBox?.enter(); }} />/{status.measures}</label>
+        <label>line <NumberBox bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="l"
+          onchange={(value) => run(() => editor.jump(status.measure, value))} /></label>
+        <label>measure resolution <NumberBox label="measure resolution" value={status.resolution} min={1} max={96} enterTrigger="rm"
+          onchange={(value) => run(() => editor.setMeasureResolution(value))} /></label>
+        <label>line resolution <NumberBox label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
+          onchange={(value) => run(() => editor.setLineResolution(value))} /></label>
+        <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
+          onchange={(value) => run(() => editor.setF(value))} /></label>
+      {:else}
+        <span data-field="measure">measure {status.measure}/{status.measures}</span>
+        <span data-field="line">line {status.line}</span>
+        <span data-field="cell">cell {status.cell}/{status.cells}</span>
+        <span data-field="resolution">resolution {status.resolution}{status.cells !== status.resolution ? ` (line ${status.cells})` : ''}</span>
+        <span data-field="f">{formatF(status.f)}</span>
+      {/if}
+      {#if status.dual}<span data-field="hand">{status.hand} hand</span>{/if}
+      {#if status.message}<span class="editor-message" data-field="message">{status.message}</span>{/if}
+    </div>
+    <input class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true"
+      bind:this={fileInput} onchange={(event) => importJson(event.currentTarget.files?.[0])} />
+  </InputFrame>
+
+  <div class="editor-scroll" bind:clientWidth={width}>
+    <div class="editor-streams" data-measures={status.measures}>
+      {#each view.systems as system, index}
+        {@const top = system.hands[0].stream}
+        <div class="sheet-stream-box editor-system" class:hands={system.hands.length > 1} class:inverted data-system={index}>
+          {#if system.marks.texts.length}
+            <svg class="sheet-marks" width={streamWidth(top)} height={ROW * system.marks.rows} viewBox={`0 0 ${streamWidth(top)} ${ROW * system.marks.rows}`}
+              role="img" aria-label="Markings">
+              {#each system.marks.texts as mark}
+                <text class="sheet-mark" x={mark.frame * CELL} y={mark.row * ROW + ROW / 2}
+                  >{#each mark.parts as part, i}<tspan data-kind={part.kind}>{i ? ' ' : ''}{part.text}</tspan>{/each}</text>
+              {/each}
+            </svg>
+          {/if}
+          <div class="sheet-hands">
+            {#each system.hands as { hand, stream, stacked }}
+              {@const height = stacked.height}
+              {@const xs = offsets(stream)}
+              <svg class="sheet-stream editor-stream" data-hand={hand} width={streamWidth(stream)} {height} viewBox={`0 0 ${streamWidth(stream)} ${height}`}
+                role="img" aria-label={`${hand === 'both' ? '' : `${hand} hand, `}measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
+                <line class="octave-zero" style:stroke={octaveLineColor(0)} x1="0" x2={streamWidth(stream)}
+                  y1={flip(ORIGIN / 2, height)} y2={flip(ORIGIN / 2, height)} stroke-width={ORIGIN} />
+                {#each stacked.lines as line}
+                  {@const y = flip(line.y, height)}
+                  <line class="octave-line" data-octave={line.octave} style:stroke={octaveLineColor(line.octave)} stroke-width={OCTAVE}
+                    x1={stream.x[line.from] * CELL + 1} x2={stream.x[line.to] * CELL - 1} y1={y} y2={y} />
+                {/each}
+                {#each stacked.glyphs as glyph}
+                  {@const x0 = stream.x[glyph.column] * CELL + 1}
+                  {@const x1 = stream.x[glyph.column + 1] * CELL - 1}
+                  {@const cx = (x0 + x1) / 2}
+                  {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
+                  {@const gt = Math.min(...ends)}
+                  {@const gb = Math.max(...ends)}
+                  {@const color = glyph.octaves.map((octave) => octaveLineColor(octave))}
+                  <g class="octave-glyph" data-shape={glyph.shape} stroke-width={OCTAVE}>
+                    {#if glyph.shape === 'diamond'}
+                      {@const my = (gt + gb) / 2}
+                      {@const r = Math.min((gb - gt) / 2, (x1 - x0) / 2)}
+                      <line style:stroke={color[0]} x1={cx - r} y1={my} x2={cx} y2={my - r} />
+                      <line style:stroke={color[1]} x1={cx} y1={my - r} x2={cx + r} y2={my} />
+                      <line style:stroke={color[2]} x1={cx - r} y1={my} x2={cx} y2={my + r} />
+                      <line style:stroke={color[3]} x1={cx} y1={my + r} x2={cx + r} y2={my} />
+                    {:else}
+                      <line style:stroke={color[0]} x1={x0} y1={gt} x2={cx} y2={gb} />
+                      <line style:stroke={color[1]} x1={cx} y1={gb} x2={x1} y2={gt} />
+                    {/if}
+                  </g>
+                {/each}
+                {#each stream.measures as measure, m}
+                  {@const U = CELL * measure.unit}
+                  <!-- svelte-ignore a11y_click_events_have_key_events -->
+                  <g class="sheet-measure editor-measure" data-index={measure.index} transform={`translate(${xs[m]} 0)`}
+                    onclick={(event) => clickMeasure(event, measure, hand)} role="presentation">
+                    <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * CELL} {height} />
+                    {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
+                    {#if view.cursor && view.cursor.measure === measure}
+                      {@const slot = stacked.tops.get(view.cursor.note) ?? 0}
+                      {@const h = stacked.heights.get(view.cursor.note) ?? ROW}
+                      <rect bind:this={cursorRect} class="editor-cursor" data-mode={status.mode} data-measure={measure.index} data-line={editor.cursor.line}
+                        data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
+                        y={inverted ? height - slot - h : slot} height={h} rx="3" />
+                    {/if}
+                    {#each measure.notes as note}
+                      {#if !note.cursor && !note.skip}
+                        {@const t = stacked.tops.get(note)!}
+                        {@const nh = stacked.heights.get(note)!}
+                        {@const y = (inverted ? height - t - nh : t) + ROW / 2}
+                        {#if !note.tied}
+                          <text class="sheet-note" data-midi={note.midi} data-line={note.level ?? 0} style:fill={octaveLineColor(note.octave)}
+                            x={(note.frame + note.step / 2) * U} {y}>{note.digit}</text>
+                        {/if}
+                        {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
+                          {@const x0 = (note.frame + ((note.tied ? 0 : 1) + i) * note.step) * U}
+                          {@const w = note.step * U}
+                          <line class="hold" style:stroke={octaveLineColor(note.octave)} x1={x0 + Math.min(w, CELL) / 5} x2={x0 + w - Math.min(w, CELL) / 5} y1={y} y2={y} />
+                        {/each}
+                      {/if}
+                    {/each}
+                  </g>
+                {/each}
+              </svg>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </div>
+  </div>
+</section>
+
+<style>
+  .editor-screen {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    color: var(--primary);
+    background: var(--background);
+  }
+  .editor-toolbar, .editor-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .75rem;
+    padding: .25rem .5rem;
+  }
+  .editor-info { border-bottom: 1px solid var(--tertiary); color: var(--primary); }
+  .editor-info label { display: inline-flex; align-items: center; gap: .25rem; }
+  .editor-message { color: var(--tertiary); }
+  .editor-group { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+  .editor-mode { font-weight: bold; min-width: 6ch; }
+  .editor-mode[data-mode='normal'] { color: var(--tertiary); }
+  .editor-hint { color: var(--tertiary); }
+  .editor-key { color: var(--octave-color); }
+  .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
+  .editor-scroll { flex: 1; min-height: 0; overflow: auto; padding: .5rem; }
+  .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }
+  .sheet-hands { display: flex; flex-direction: column; gap: calc(var(--min-box) / 4); width: fit-content; position: relative; }
+  .sheet-stream-box.hands .sheet-hands { border-top: calc(var(--min-box) / 8) solid var(--primary); padding-top: calc(var(--min-box) / 8); }
+  .sheet-stream-box.hands.inverted .sheet-hands {
+    border-top: 0; padding-top: 0;
+    border-bottom: calc(var(--min-box) / 8) solid var(--primary); padding-bottom: calc(var(--min-box) / 8);
+  }
+  .sheet-stream, .sheet-marks { display: block; overflow: visible; }
+  .sheet-mark { fill: currentColor; font-size: calc(var(--min-box) * .8); font-family: var(--font-mono, ui-monospace, monospace); dominant-baseline: central; white-space: pre; }
+  .octave-zero, .octave-line { stroke: currentColor; }
+  .octave-glyph line { stroke-linecap: round; }
+  .barline { stroke: var(--tertiary); stroke-width: 1; }
+  .hold { stroke: currentColor; stroke-width: 1.5; }
+  .measure-hit { fill: transparent; cursor: text; }
+  .sheet-note {
+    fill: currentColor;
+    font-size: calc(var(--min-box) * .8);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+  .editor-cursor { fill: none; stroke: var(--primary); stroke-width: 1.5; pointer-events: none; }
+  .editor-cursor[data-mode='normal'] { fill: var(--primary); fill-opacity: .18; stroke-dasharray: 3 2; }
+  [data-focused='false'] .editor-cursor { stroke: var(--tertiary); }
+</style>
