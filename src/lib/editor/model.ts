@@ -231,42 +231,58 @@ export class Editor {
   }
 
   /**
-   * Enter: the next timeframe, one width on (the width in timeframes of the cursor's line), past
-   * the chord just typed or, on an empty frame, past a rest. The cursor goes above the notes
-   * still sounding there, so their dashes are skipped.
+   * Enter: the next timeframe (one cell of the cursor's line), whatever the width: a longer note
+   * only adds dashes, and where the next frame is does not depend on it. On an empty frame that
+   * leaves a rest. The cursor goes above the notes still sounding there, skipping their dashes.
    */
   next() {
     this.pendingOctave = false;
     this.pendingWidth = null;
     const r = this.resolutionOf();
-    const target = this.offset(this.cursor.measure, (this.cursor.cell + this.widthCells(r)) / r);
+    const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / r);
     this.placeCursor(target.measure, target.at);
     this.message = '';
   }
 
   /**
-   * Backspace: removes the highest note started in the cursor's frame and puts the cursor in
-   * its place (3 4 backspace removes the 4). In a frame with no note of its own (empty, or only
-   * dashes), it goes back to the previous frame where notes start and removes the highest there.
+   * Backspace deletes the element before the cursor, like text: in a chord that is the note on
+   * the line just below the cursor (cursor above 3 4: the 4; cursor on the 4: the 3), and the
+   * notes above it move down a line to close the gap. With nothing below the cursor in its frame,
+   * it deletes the top note of the previous frame; from an empty frame (or one with only dashes)
+   * the cursor goes back into that frame, undoing the Enter.
    */
   backspace() {
     this.pendingOctave = false;
     this.pendingWidth = null;
-    const { hand } = this.cursor;
+    const { measure, hand, line } = this.cursor;
     const [at] = this.span();
-    let where = { measure: this.cursor.measure, at };
-    let starts = this.startsAt(where.measure, hand, at);
-    if (!starts.length) {
-      const previous = this.previousStart(where.measure, hand, at);
-      if (!previous) { this.message = 'nothing to delete'; return; }
-      where = previous;
-      starts = this.startsAt(where.measure, hand, where.at);
-    }
-    const top = starts.reduce((a, b) => (b.line > a.line ? b : a));
-    const touched = this.clearFrom({ measure: where.measure, hand, line: top.line, cell: top.cell });
-    this.moveTo({ measure: where.measure, hand, line: top.line, cell: top.cell });
-    for (const m of touched) if (m !== where.measure) this.prune(m, hand);
+    const starts = this.startsAt(measure, hand, at);
+    const below = starts.filter((start) => start.line < line);
     this.message = '';
+    if (below.length) {
+      const target = below.reduce((a, b) => (b.line > a.line ? b : a));
+      const touched = this.clearFrom({ measure, hand, line: target.line, cell: target.cell });
+      const moved = this.compact(measure, hand, at, target.line, touched);
+      let next = moved.get(line) ?? line;
+      const lines = this.stream(measure, hand).lines;
+      // On an empty slot above the chord: stay just above what is left.
+      if (!moved.has(line)) next = Math.min(next, this.slotAt(measure, hand, at));
+      const r = lineResolution(this.measure(measure), lines[next]);
+      this.moveTo({ measure, hand, line: next, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+      for (const m of touched) if (m !== measure) this.prune(m, hand);
+      return;
+    }
+    const previous = this.previousFrame();
+    if (!previous) { this.message = 'nothing to delete'; return; }
+    const before = this.startsAt(previous.measure, hand, previous.at);
+    if (before.length) {
+      const top = before.reduce((a, b) => (b.line > a.line ? b : a));
+      const touched = this.clearFrom({ measure: previous.measure, hand, line: top.line, cell: top.cell });
+      for (const m of touched) if (m !== this.cursor.measure) this.prune(m, hand);
+    }
+    // From an empty frame the cursor steps back; on a note it stays with that note.
+    if (!starts.length) this.placeCursor(previous.measure, previous.at);
+    else if (!before.length) this.message = 'nothing to delete';
   }
 
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
@@ -331,21 +347,71 @@ export class Editor {
     return out;
   }
 
-  /** The latest moment before `at` (this measure or earlier ones) where a note starts. */
-  private previousStart(measure: number, hand: Hand, at: number) {
-    for (let m = measure; m >= 0; m--) {
-      let best: number | undefined;
-      for (const line of this.stream(m, hand).lines) {
-        const r = lineResolution(this.measure(m), line);
-        line.cells.forEach((cell, c) => {
-          if (!cell || cell === 'hold') return;
-          if (m === measure && c / r >= at - EPSILON) return;
-          if (best === undefined || c / r > best) best = c / r;
-        });
+  /** The frame before the cursor's: one cell of its line back, across the barline. */
+  private previousFrame() {
+    const { measure, hand, line, cell } = this.cursor;
+    if (cell > 0) return { measure, at: (cell - 1) / this.resolutionOf() };
+    if (measure === 0) return undefined;
+    const lines = this.stream(measure - 1, hand).lines;
+    const r = lineResolution(this.measure(measure - 1), lines[Math.min(line, lines.length - 1)]);
+    return { measure: measure - 1, at: (r - 1) / r };
+  }
+
+  /** The line above every line sounding (note or dash) at a moment. */
+  private slotAt(measure: number, hand: Hand, at: number) {
+    let slot = 0;
+    this.stream(measure, hand).lines.forEach((line, j) => {
+      const r = lineResolution(this.measure(measure), line);
+      if (line.cells[Math.min(r - 1, Math.floor(at * r + EPSILON))] !== null) slot = j + 1;
+    });
+    return slot;
+  }
+
+  /** The cells a note covers: its start and the dashes after it, across barlines. */
+  private chain(measure: number, hand: Hand, line: number, cell: number) {
+    const out = [{ measure, cell }];
+    let m = measure;
+    let c = cell + 1;
+    for (let guard = 0; guard < 100000; guard++) {
+      const cells = this.stream(m, hand).lines[line].cells;
+      if (c >= cells.length) {
+        if (this.project.measures[m + 1]?.streams[hand].lines[line]?.cells[0] !== 'hold') break;
+        m++;
+        c = 0;
+        continue;
       }
-      if (best !== undefined) return { measure: m, at: best };
+      if (cells[c] !== 'hold') break;
+      out.push({ measure: m, cell: c++ });
     }
-    return undefined;
+    return out;
+  }
+
+  /**
+   * After deleting the note on line `from` at a moment, the notes starting there on the lines
+   * above move down a line each, where the line below is free for their whole length (and cut
+   * the same way). Returns old line → new line for the notes that moved.
+   */
+  private compact(measure: number, hand: Hand, at: number, from: number, touched: Set<number>) {
+    const moved = new Map<number, number>();
+    const lines = this.stream(measure, hand).lines;
+    for (let j = from + 1; j < lines.length; j++) {
+      const start = this.startsAt(measure, hand, at).find((item) => item.line === j);
+      if (!start) continue;
+      const cells = this.chain(measure, hand, j, start.cell);
+      const free = cells.every(({ measure: m, cell }) => {
+        const [lower, upper] = [this.stream(m, hand).lines[j - 1], this.stream(m, hand).lines[j]];
+        return lower && lineResolution(this.measure(m), lower) === lineResolution(this.measure(m), upper) && lower.cells[cell] === null;
+      });
+      if (!free) continue;
+      for (const { measure: m, cell } of cells) {
+        const stream = this.stream(m, hand).lines;
+        stream[j - 1].cells[cell] = stream[j].cells[cell];
+        stream[j].cells[cell] = null;
+        touched.add(m);
+      }
+      moved.set(j, j - 1);
+    }
+    return moved;
   }
 
   private ensureLine(measure: number, hand: Hand, line: number) {
@@ -363,11 +429,7 @@ export class Editor {
     }
     const hand = this.cursor.hand;
     const lines = this.stream(measure, hand).lines;
-    let slot = 0;
-    lines.forEach((line, j) => {
-      const r = lineResolution(this.measure(measure), line);
-      if (line.cells[Math.min(r - 1, Math.floor(at * r + EPSILON))] !== null) slot = j + 1;
-    });
+    const slot = this.slotAt(measure, hand, at);
     if (slot === lines.length) {
       // A new line above a line with its own resolution (a triplet line…) keeps it.
       const own = lines[slot - 1]?.resolution;

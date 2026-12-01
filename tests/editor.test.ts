@@ -77,9 +77,11 @@ test('notes last the width: 1/4 of a measure at first; h and l step it by a time
   assert.equal(editor.width, 1 / 4);
   editor.shiftWidth(1);
   assert.equal(editor.widthCells(), 2);
-  // A half note: Enter goes to where it ends; the dash is only its length.
+  // A half note: the dash is only its length; Enter still goes one timeframe on, above the dash.
   type(editor, '3 .');
   assert.equal(text(editor), '3-..');
+  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [1, 1]);
+  type(editor, '.');
   assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 2]);
   editor.shiftWidth(-1);
   editor.shiftWidth(-1);  // never below one timeframe
@@ -126,7 +128,7 @@ test('a long note holds across the barline; a note above it starts one width on'
   assert.equal(text(editor, 1, 1), '5...');
 });
 
-test('a whole-measure bass under quarter notes: Enter steps by the width, not the longest note', () => {
+test('a whole-measure bass under quarter notes: Enter steps one timeframe', () => {
   const editor = new Editor(newProject());
   editor.widthPrefix(); editor.digit(0);
   type(editor, '0');      // a whole-measure bass
@@ -138,20 +140,49 @@ test('a whole-measure bass under quarter notes: Enter steps by the width, not th
   assert.equal(text(editor, 0, 1), '789.');
 });
 
-test('backspace removes the last note of the chord, then goes back a frame on an empty one', () => {
+test('backspace deletes the note before the cursor: above 3 4 the 4, on the 4 the 3 (the 4 moves down)', () => {
   const editor = new Editor(newProject());
-  editor.shiftWidth(1);  // half notes, so the frame after the chord is all dashes
-  type(editor, '3 4 . 5');
-  type(editor, '<');     // removes the 5
+  type(editor, '3 4');
+  editor.climb(-1);  // onto the 4
+  assert.equal(editor.cursor.line, 1);
+  type(editor, '<');
+  assert.equal(text(editor, 0, 0), '4...');
+  assert.equal(midis(editor, 0, 0)[0], pitchOf(4, 4));
+  assert.equal(editor.project.measures[0].streams.right.lines.length, 1);
+  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 0]);  // still on the 4
+  type(editor, '<');
+  assert.equal(editor.message, 'nothing to delete');
+  const above = new Editor(newProject());
+  type(above, '3 4 <');
+  assert.equal(text(above, 0, 0), '3...');
+  assert.deepEqual([above.cursor.line, above.cursor.cell], [1, 0]);
+});
+
+test('the moved note keeps its length', () => {
+  const editor = new Editor(newProject());
+  type(editor, '3');
+  editor.shiftWidth(2);
+  type(editor, '4');
+  editor.climb(-1);
+  type(editor, '<');
+  assert.equal(text(editor, 0, 0), '4--.');
+});
+
+test('backspace on an empty frame goes back into the previous one and deletes its top note', () => {
+  const editor = new Editor(newProject());
+  type(editor, '3 4 . <');
+  assert.equal(text(editor, 0, 0), '3...');
   assert.equal(editor.project.measures[0].streams.right.lines.length, 2);
-  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 2]);
-  type(editor, '<');     // the frame is empty: back to the chord (skipping the dashes) and remove its 4
-  assert.equal(text(editor, 0, 0), '3-..');
   assert.deepEqual([editor.cursor.line, editor.cursor.cell], [1, 0]);
   type(editor, '<');
   assert.equal(text(editor, 0, 0), '....');
-  type(editor, '<');
-  assert.equal(editor.message, 'nothing to delete');
+  // On a note with nothing below it, the previous frame's top note goes and the cursor stays.
+  const on = new Editor(newProject());
+  type(on, '3 . 5');
+  on.climb(-1);
+  type(on, '<');
+  assert.equal(text(on), '.5..');
+  assert.deepEqual([on.cursor.line, on.cursor.cell], [0, 1]);
 });
 
 test('backspace removes a note held across the barline whole', () => {
@@ -209,9 +240,9 @@ test('lines keep independent resolutions: a triplet line over a quarter line sta
 test('changing a measure resolution keeps notes at the nearest cell', () => {
   const editor = new Editor(newProject());
   editor.shiftWidth(1);
-  type(editor, '1.');
+  type(editor, '1..');
   editor.shiftWidth(-1);
-  type(editor, '2..');
+  type(editor, '2.');
   editor.jump(1);
   editor.setMode('normal');
   editor.setMeasureResolution(8);

@@ -29,10 +29,11 @@ test('the editor pane opens in insert mode with one measure and writes a timefra
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
   // f shows like a tempo marking.
   await expect(editor.locator('.sheet-mark').first()).toHaveText('f=0.5');
-  // l makes the width a half note: 3 Enter writes 3 and its dash; h back to quarters, a Enter b Enter
-  // fills measure 1, and the next frame is in a new measure 2.
+  // l makes the width a half note: 3 writes 3 and its dash. Enter goes one timeframe on whatever
+  // the width (onto the dash), so twice; h back to quarters, a Enter b Enter fills measure 1, and
+  // the next frame is in a new measure 2.
   await expect(editor).toHaveAttribute('data-width', '1');
-  await type(page, 'l', '3', 'Enter', 'h', 'a', 'Enter', 'b', 'Enter');
+  await type(page, 'l', '3', 'Enter', 'Enter', 'h', 'a', 'Enter', 'b', 'Enter');
   expect(await notes(page)).toEqual(['3@72/0', 'a@79/0', 'b@80/0']);
   await expect(editor.locator('.hold')).toHaveCount(1);
   await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '2');
@@ -61,6 +62,11 @@ test('digits stack a chord low to high; backspace removes the top note, then the
   expect(await notes(page)).toEqual(['4@85/0']);
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '1');
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
+  // Backspace deletes the note before the cursor: on the 3 (Up is the lower line), that is the 4,
+  // and the 3 moves down to line 0 with the cursor on it.
+  await type(page, '3', 'ArrowUp', 'Backspace');
+  expect(await notes(page)).toEqual(['3@96/0']);
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
 });
 
 test('the keyboard pane writes into the editor in its own octave', async ({ page }) => {

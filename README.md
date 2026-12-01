@@ -252,13 +252,16 @@ Insert mode writes one **timeframe** (cell) at a time:
 
 - **0–9, a, b** write that note in the current octave at the cursor's frame and stack upward:
   the cursor moves to the next line up in the same frame, so **3 4** is the chord 3,4 (the
-  cursor waits above the 4). **Enter** moves to the next timeframe, one width on (on an empty
-  frame that leaves a rest); past the measure's end it goes into the next measure (a new one past
-  the last). The cursor lands above the notes still sounding there: dashes only draw how long a
-  note lasts, so stacking skips them.
-- **Backspace** removes the highest note started in the cursor's frame (**3 4 backspace**
-  removes the 4) with its dashes. In a frame with no note of its own (empty, or only dashes) it
-  goes back to the previous frame where notes start and removes the highest one there.
+  cursor waits above the 4). **Enter** moves to the next timeframe (one cell), whatever the width:
+  a longer note only adds dashes, it does not move the next frame. On an empty frame Enter leaves
+  a rest; past the measure's end it goes into the next measure (a new one past the last). The
+  cursor lands above the notes still sounding there: dashes only draw how long a note lasts, so
+  stacking skips them.
+- **Backspace** deletes the element before the cursor, like text. Above the chord 3 4 that is
+  the 4; with the cursor on the 4 it is the 3, and the notes above move down a line to close the
+  gap (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top
+  note of the previous frame; from an empty frame (or one with only dashes) the cursor also goes
+  back into that frame, undoing the Enter.
 - The **width** is how long each written note lasts, a default like the octave: it starts at
   1/4 of a measure (one timeframe at the default resolution 4). **w** then hex digits sets it in
   timeframes of the cursor's line, with as many digits as the resolution needs to write
