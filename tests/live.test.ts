@@ -31,7 +31,7 @@ test('a legato melody in one session: later keys start at the nearest cell; cell
 
 test('live notes write onto stacked lines from the cursor, across the barline, and move the cursor', () => {
   const editor = new Editor(newProject());
-  editor.digit(1); editor.digit(1);                    // cursor at cell 2 of measure 1
+  editor.digit(1); editor.next(); editor.digit(1); editor.next(); // cursor at cell 2 of measure 1
   const pending = new Set<string>();
   editor.writeLive([{ midi: pitchOf(5, 0), start: 0, end: 3, confirmed: 2 }, { midi: pitchOf(5, 0xb), start: 0, end: 3, confirmed: 2 }], pending);
   const lines = (m: number) => editor.project.measures[m].streams.right.lines.map((line) => line.cells.map((cell) =>

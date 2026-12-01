@@ -110,11 +110,17 @@
   let lastWritten = 0;
   function preview() { if (lastWritten) onpreview?.(lastWritten); }
   function write(value: number) {
-    if (editor.pendingOctave) { run(() => editor.digit(value)); return; }
+    if (editor.pendingOctave || editor.pendingWidth !== null) { run(() => editor.digit(value)); return; }
     let pitch = 0;
     run(() => { pitch = editor.write(pitchOf(editor.octave, value)); });
     lastWritten = pitch;
     preview();
+  }
+  /** Enter: the next timeframe, unless a focused control (a piano key, a button) takes the Enter itself. */
+  function next() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest('button, input, textarea, select, [role="button"]')) return;
+    run(() => editor.next());
   }
   // Up and Down move visually: with the default order (octave 0 on top) up is the lower line.
   const up = () => run(() => editor.climb(inverted ? 1 : -1));
@@ -278,15 +284,18 @@
     return {
       measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
       cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(), hand: cursor.hand,
-      octave: editor.octave, pending: editor.pendingOctave, mode: editor.mode, message: editor.message, dual: project.dual,
+      octave: editor.octave, pending: editor.pendingOctave, widthCells: editor.widthCells(), pendingWidth: editor.pendingWidth,
+      mode: editor.mode, message: editor.message, dual: project.dual,
       title: project.title,
     };
   });
   const DIGITS = Array.from({ length: 12 }, (_, d) => d);
+  /** c–f only mean something while typing a width (there are 12 pitch classes). */
+  const WIDTH_DIGITS = [12, 13, 14, 15];
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="editor-screen" aria-label="Editor" data-mode={status.mode} data-focused={focused} data-octave={status.octave}
+<section class="editor-screen" aria-label="Editor" data-mode={status.mode} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
   onpointerdown={() => focus()}>
   <InputFrame {frame}>
     <div class="editor-toolbar" role="toolbar" aria-label="Editor tools">
@@ -300,17 +309,27 @@
           {#each DIGITS as d}
             <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
           {/each}
+          {#if status.pendingWidth !== null}
+            {#each WIDTH_DIGITS as d}
+              <StaticInteractable keys={d.toString(16)} on_close={() => run(() => editor.digit(d))}>{d.toString(16)}</StaticInteractable>
+            {/each}
+          {/if}
         </div>
         <div class="editor-group">
-          <StaticButton keys="-" on_close={() => run(() => editor.hold())}>hold</StaticButton>
-          <StaticButton keys="space" on_close={() => run(() => editor.rest())}>rest</StaticButton>
-          <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>erase</StaticButton>
+          <StaticButton keys="enter" on_close={next}>next</StaticButton>
+          <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>delete</StaticButton>
         </div>
         <div class="editor-group" aria-label="Octave">
           <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>
           <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
           <span class="editor-value" data-field="octave" style:color={octaveLineColor(status.octave)}>{status.octave}</span>
           <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>raise</StaticButton>
+        </div>
+        <div class="editor-group" aria-label="Width">
+          <StaticButton keys="w" on_close={() => run(() => editor.widthPrefix())}>width{status.pendingWidth !== null ? `…${status.pendingWidth}` : ''}</StaticButton>
+          <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
+          <span class="editor-value" data-field="width">{status.widthCells}/{status.cells}</span>
+          <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
         </div>
       {:else}
         <!-- Normal mode: jump, configure, measures, streams and the project. -->

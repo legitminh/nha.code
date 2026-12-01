@@ -86,6 +86,10 @@ export class Editor {
   octave = DEFAULT_OCTAVE;
   /** `o` was pressed: the next digit sets the octave. */
   pendingOctave = false;
+  /** How long a written note lasts, as a fraction of a measure (a default, like the octave). */
+  width = 1 / DEFAULT_RESOLUTION;
+  /** `w` was pressed: the hex digits typed so far for the width; null when not entering one. */
+  pendingWidth: string | null = null;
   /** A short note about the last command (why it did nothing, what it changed). */
   message = '';
 
@@ -163,9 +167,33 @@ export class Editor {
   }
 
   // ── Writing (insert mode) ────────────────────────────────────────────────
+  //
+  // Insert mode writes a timeframe at a time. Digits stack a chord at the cursor's frame from
+  // low to high: each note goes on the cursor's line, then the cursor moves up to the next free
+  // line of the same frame. Enter moves to the next timeframe. Every note lasts the current
+  // width (a fraction of a measure, like the octave a default that w, h and l change); the
+  // dashes after it only draw that length, so stacking and deleting skip them.
 
-  /** A digit key, 0–b (0–11): sets the octave after `o`, otherwise writes that note in the current octave. */
+  /** Hex digits `w` asks for at a resolution: enough to write resolution − 1 (16 → 1, 17 → 2). */
+  widthDigits(resolution = this.resolutionOf()) { return Math.max(1, (resolution - 1).toString(16).length); }
+  /** The current width in timeframes (cells) of a line of `resolution`. */
+  widthCells(resolution = this.resolutionOf()) { return Math.max(1, Math.round(this.width * resolution + EPSILON)); }
+
+  /**
+   * A digit key, 0–f: sets the octave after `o`, collects the width after `w`, otherwise writes
+   * that note (0–b) in the current octave.
+   */
   digit(value: number) {
+    if (this.pendingWidth !== null) {
+      const r = this.resolutionOf();
+      this.pendingWidth += value.toString(16);
+      if (this.pendingWidth.length < this.widthDigits(r)) { this.message = `width: ${this.pendingWidth}…`; return; }
+      // All zeros means the whole measure; a width is at most a measure.
+      const frames = parseInt(this.pendingWidth, 16) || r;
+      this.pendingWidth = null;
+      this.setWidthCells(frames, r);
+      return;
+    }
     if (this.pendingOctave) {
       this.pendingOctave = false;
       if (value > MAX_OCTAVE) { this.message = `no octave ${value.toString(16)}`; return; }
@@ -173,52 +201,83 @@ export class Editor {
       this.message = `octave ${value}`;
       return;
     }
+    if (value > 11) return;
     this.write(pitchOf(this.octave, value));
   }
 
-  /** Writes a note at the cursor (from a digit, or a piano key) and moves to the next cell. */
+  /**
+   * Writes a note at the cursor (from a digit, or a piano key) lasting the current width, then
+   * moves up to the next free line of the frame, so the next note stacks above it.
+   */
   write(midi: number) {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
     const pitch = this.fit(midi);
-    this.line().cells[this.cursor.cell] = { midi: pitch };
-    this.message = pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
-    this.advance();
+    const at = { ...this.cursor };
+    // Whatever was here goes: a note is replaced, a dash cuts the note it belonged to.
+    this.clearFrom(at);
+    this.line().cells[at.cell] = { midi: pitch };
+    const cut = this.extend(at, this.width);
+    this.message = cut ? 'shortened: the line is taken further on'
+      : pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
+    this.placeCursor(at.measure, at.cell / this.resolutionOf(at));
     return pitch;
   }
 
   /** A piano key: its own octave becomes the current octave, then it is written. */
   writeKey(midi: number) {
     this.octave = octaveOfMidi(midi);
-    this.pendingOctave = false;
     return this.write(midi);
   }
 
-  /** `-`: the note before continues through this cell. */
-  hold() {
-    this.line().cells[this.cursor.cell] = 'hold';
+  /**
+   * Enter: the next timeframe, one width on (the width in timeframes of the cursor's line), past
+   * the chord just typed or, on an empty frame, past a rest. The cursor goes above the notes
+   * still sounding there, so their dashes are skipped.
+   */
+  next() {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    const r = this.resolutionOf();
+    const target = this.offset(this.cursor.measure, (this.cursor.cell + this.widthCells(r)) / r);
+    this.placeCursor(target.measure, target.at);
     this.message = '';
-    this.advance();
   }
 
-  /** Space: an empty cell (a rest on this line). */
-  rest() {
-    this.line().cells[this.cursor.cell] = null;
-    this.message = '';
-    this.advance();
-  }
-
-  /** Backspace: clear the cell before the cursor and move onto it. */
+  /**
+   * Backspace: removes the highest note started in the cursor's frame and puts the cursor in
+   * its place (3 4 backspace removes the 4). In a frame with no note of its own (empty, or only
+   * dashes), it goes back to the previous frame where notes start and removes the highest there.
+   */
   backspace() {
-    if (!this.step(-1, false)) return;
-    this.line().cells[this.cursor.cell] = null;
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    const { hand } = this.cursor;
+    const [at] = this.span();
+    let where = { measure: this.cursor.measure, at };
+    let starts = this.startsAt(where.measure, hand, at);
+    if (!starts.length) {
+      const previous = this.previousStart(where.measure, hand, at);
+      if (!previous) { this.message = 'nothing to delete'; return; }
+      where = previous;
+      starts = this.startsAt(where.measure, hand, where.at);
+    }
+    const top = starts.reduce((a, b) => (b.line > a.line ? b : a));
+    const touched = this.clearFrom({ measure: where.measure, hand, line: top.line, cell: top.cell });
+    this.moveTo({ measure: where.measure, hand, line: top.line, cell: top.cell });
+    for (const m of touched) if (m !== where.measure) this.prune(m, hand);
+    this.message = '';
   }
 
-  /** x: clear the cell under the cursor. */
+  /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
-    this.line().cells[this.cursor.cell] = null;
+    const touched = this.clearFrom(this.cursor);
+    for (const m of touched) if (m !== this.cursor.measure) this.prune(m, this.cursor.hand);
   }
 
   /** `o`: the next digit sets the octave (o 5 4 = octave 5, then write 4). */
   octavePrefix() {
+    this.pendingWidth = null;
     this.pendingOctave = true;
     this.message = 'octave: type 0–8';
   }
@@ -230,23 +289,149 @@ export class Editor {
     this.message = `octave ${this.octave}`;
   }
 
-  /**
-   * After writing: the next cell of the line, in the next measure past the end (a new one past
-   * the last). If that cell is empty, the cursor drops to the lowest empty line there, no
-   * higher than it was: once past a stacked chord there is nothing to hover over.
-   */
-  private advance() {
-    this.step(1, true);
-    if (this.cellValue() !== null) return;
-    const lines = this.stream().lines;
-    const [at] = this.span();
-    for (let j = 0; j < this.cursor.line; j++) {
-      const r = lineResolution(this.measure(), lines[j]);
-      if (lines[j].cells[Math.floor(at * r + EPSILON)] === null) {
-        this.moveTo({ ...this.cursor, line: j, cell: Math.floor(at * r + EPSILON) });
-        return;
+  /** `w`: the next hex digits (as many as the resolution needs) set the width in timeframes. */
+  widthPrefix() {
+    this.pendingOctave = false;
+    this.pendingWidth = '';
+    const digits = this.widthDigits();
+    this.message = `width: type ${digits} hex digit${digits > 1 ? 's' : ''}`;
+  }
+
+  /** h / l: the width one timeframe shorter or longer (1 to a whole measure). */
+  shiftWidth(by: number) {
+    this.pendingWidth = null;
+    const r = this.resolutionOf();
+    this.setWidthCells(this.widthCells(r) + by, r);
+  }
+
+  private setWidthCells(cells: number, resolution: number) {
+    const frames = Math.max(1, Math.min(resolution, cells));
+    this.width = frames / resolution;
+    this.message = `width ${frames}/${resolution}`;
+  }
+
+  // ── Frames ───────────────────────────────────────────────────────────────
+
+  /** Moves a time past the end of a measure into the measures after it. */
+  private offset(measure: number, at: number) {
+    while (at >= 1 - EPSILON) { at -= 1; measure++; }
+    return { measure, at: Math.max(0, at) };
+  }
+
+  /** Lines of a stream with a note (not a dash) starting exactly at `at`. */
+  startsAt(measure: number, hand: Hand, at: number) {
+    const out: { line: number; cell: number }[] = [];
+    this.stream(measure, hand).lines.forEach((line, j) => {
+      const r = lineResolution(this.measure(measure), line);
+      const c = Math.round(at * r);
+      if (Math.abs(c / r - at) > EPSILON) return;
+      const cell = line.cells[c];
+      if (cell && cell !== 'hold') out.push({ line: j, cell: c });
+    });
+    return out;
+  }
+
+  /** The latest moment before `at` (this measure or earlier ones) where a note starts. */
+  private previousStart(measure: number, hand: Hand, at: number) {
+    for (let m = measure; m >= 0; m--) {
+      let best: number | undefined;
+      for (const line of this.stream(m, hand).lines) {
+        const r = lineResolution(this.measure(m), line);
+        line.cells.forEach((cell, c) => {
+          if (!cell || cell === 'hold') return;
+          if (m === measure && c / r >= at - EPSILON) return;
+          if (best === undefined || c / r > best) best = c / r;
+        });
       }
+      if (best !== undefined) return { measure: m, at: best };
     }
+    return undefined;
+  }
+
+  private ensureLine(measure: number, hand: Hand, line: number) {
+    const lines = this.stream(measure, hand).lines;
+    while (lines.length <= line) lines.push(emptyLine(this.measure(measure).resolution));
+  }
+
+  /**
+   * Puts the cursor at a moment, above every line already sounding there (dashes included),
+   * so the next digit stacks on top. Makes measures and a line as needed.
+   */
+  placeCursor(measure: number, at: number) {
+    while (measure >= this.project.measures.length) {
+      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+    }
+    const hand = this.cursor.hand;
+    const lines = this.stream(measure, hand).lines;
+    let slot = 0;
+    lines.forEach((line, j) => {
+      const r = lineResolution(this.measure(measure), line);
+      if (line.cells[Math.min(r - 1, Math.floor(at * r + EPSILON))] !== null) slot = j + 1;
+    });
+    if (slot === lines.length) {
+      // A new line above a line with its own resolution (a triplet line…) keeps it.
+      const own = lines[slot - 1]?.resolution;
+      lines.push(emptyLine(own ?? this.measure(measure).resolution, own));
+    }
+    const r = lineResolution(this.measure(measure), lines[slot]);
+    this.moveTo({ measure, hand, line: slot, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+  }
+
+  /**
+   * Clears a cell and the dashes after it on its line (across barlines): removes a note, or cuts
+   * the note a dash belongs to. Returns the measures it changed.
+   */
+  private clearFrom(cursor: Cursor) {
+    const touched = new Set<number>([cursor.measure]);
+    const { hand, line } = cursor;
+    let m = cursor.measure;
+    let c = cursor.cell;
+    let cells = this.stream(m, hand).lines[line].cells;
+    if (cells[c] === null) return touched;
+    cells[c++] = null;
+    for (let guard = 0; guard < 100000; guard++) {
+      if (c >= cells.length) {
+        const next = this.project.measures[m + 1]?.streams[hand].lines[line];
+        if (!next || next.cells[0] !== 'hold') break;
+        m++;
+        c = 0;
+        cells = next.cells;
+        touched.add(m);
+      }
+      if (cells[c] !== 'hold') break;
+      cells[c++] = null;
+    }
+    return touched;
+  }
+
+  /**
+   * Dashes after a note just written at `start`, for `width` of a measure, across barlines
+   * (making measures and lines as needed). Stops early at a cell that is taken; returns true then.
+   */
+  private extend(start: Cursor, width: number) {
+    const { hand, line } = start;
+    let m = start.measure;
+    let c = start.cell + 1;
+    let offset = 0;
+    let r = this.resolutionOf(start);
+    const end = start.cell / r + width;
+    for (let guard = 0; guard < 100000; guard++) {
+      if (c >= r) {
+        m++;
+        offset += 1;
+        c = 0;
+        if (offset >= end - EPSILON) return false;
+        if (m >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(m - 1).resolution));
+        this.ensureLine(m, hand, line);
+        r = lineResolution(this.measure(m), this.stream(m, hand).lines[line]);
+        continue;
+      }
+      if (offset + c / r >= end - EPSILON) return false;
+      const cells = this.stream(m, hand).lines[line].cells;
+      if (cells[c] !== null) return true;
+      cells[c++] = 'hold';
+    }
+    return false;
   }
 
   // ── Moving ───────────────────────────────────────────────────────────────
@@ -334,13 +519,18 @@ export class Editor {
     if (before.measure !== cursor.measure || before.hand !== cursor.hand) this.prune(cursor.measure, cursor.hand);
   }
 
-  private prune(measure: number, hand: Hand) {
+  prune(measure: number, hand: Hand) {
     const lines = this.project.measures[measure]?.streams[hand].lines;
     if (!lines) return;
+    // A dash at the start of a measure continues the same line number of the measure before:
+    // an empty line below such a line keeps the numbering, so it stays.
+    const next = this.project.measures[measure + 1]?.streams[hand].lines;
+    const linked = (k: number) => lines[k]?.cells[0] === 'hold' || next?.[k]?.cells[0] === 'hold';
     for (let j = lines.length - 1; j >= 0 && lines.length > 1; j--) {
       const here = this.cursor.measure === measure && this.cursor.hand === hand;
       if (here && j === this.cursor.line) continue;
       if (lines[j].cells.some((cell) => cell !== null)) continue;
+      if (lines.some((_, k) => k > j && linked(k))) continue;
       lines.splice(j, 1);
       if (here && j < this.cursor.line) this.cursor = { ...this.cursor, line: this.cursor.line - 1 };
     }
@@ -480,9 +670,7 @@ export class Editor {
     }
     const after = track[length];
     while (after.measure >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
-    this.cursor = { measure: after.measure, hand: base.hand, line: Math.min(base.line, this.stream(after.measure, base.hand).lines.length - 1), cell: after.cell };
-    const r = this.resolutionOf();
-    if (this.cursor.cell >= r) this.cursor.cell = r - 1;
+    this.placeCursor(after.measure, after.cell / after.resolution);
     this.message = '';
   }
 
@@ -490,6 +678,7 @@ export class Editor {
   setMode(mode: Mode) {
     this.mode = mode;
     this.pendingOctave = false;
+    this.pendingWidth = null;
     this.message = '';
   }
 }
