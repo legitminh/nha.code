@@ -700,3 +700,36 @@ test('hold symbol and persistent octave lines are sheet pane settings, remembere
   await expect(faded).toBeAttached();
   expect(Number(await faded.evaluate((text) => getComputedStyle(text).fillOpacity))).toBeCloseTo(.5);
 });
+
+test('transpose runs the sheet down the page, markings on the left, and is remembered', async ({ page }) => {
+  await toggleView(page, 'sheet');
+  const stream = page.locator('.sheet-stream').first();
+  await expect(stream.locator('.sheet-note').first()).toBeVisible();
+  const box = async () => {
+    const r = await stream.boundingBox();
+    return r!.height > r!.width;
+  };
+  expect(await box()).toBe(false);
+  await paneMenu(page, 'Sheet');
+  await page.getByRole('button', { name: /transpose: off/ }).click();
+  await expect(page.getByRole('button', { name: /transpose: on/ })).toBeVisible();
+  // Transposed, "above" and "below" the stream read as its left and right.
+  await expect(page.getByRole('button', { name: /pedal: (left|right)/ })).toBeVisible();
+  await closeSettings(page);
+  // One stream for the whole song, taller than wide; digits stay upright (no rotation of their own).
+  await expect(page.locator('.sheet-streams')).toHaveAttribute('data-transposed', 'true');
+  await expect(page.locator('.sheet-stream-box')).toHaveCount(1);
+  expect(await box()).toBe(true);
+  const [first, second] = await stream.locator('.sheet-note').evaluateAll((notes) => notes.slice(0, 2).map((note) => {
+    const r = note.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  }));
+  // Für Elise opens 7 6 7 6…: one note per frame, each below the last, upright (taller than wide).
+  expect(second.y).toBeGreaterThan(first.y);
+  expect(first.h).toBeGreaterThan(first.w);
+  // Markings sit left of the stream.
+  const marks = await page.locator('.side-marks').boundingBox();
+  expect(marks!.x + marks!.width).toBeLessThanOrEqual((await stream.boundingBox())!.x + 1);
+  await page.reload();
+  await expect(page.locator('.sheet-streams')).toHaveAttribute('data-transposed', 'true');
+});

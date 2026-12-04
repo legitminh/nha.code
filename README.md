@@ -217,6 +217,19 @@ The sheet has no stave; it only shows which key is pressed when:
 - **Sheet pane → Order: Inverted** flips each stream vertically: octave 0 and its
   thick line go to the bottom, higher octaves sit above, and in a mega stream the
   left hand and the thick bar go to the bottom.
+- **sheet pane → transpose** (off by default) runs the music down the page instead of across
+  it, in the sheet, the editor and the PDF export. Time goes down, one display cell per row,
+  and octaves rise from left to right, with the origin line on the left border. The stream never
+  wraps: the whole song is one stream, and the page scrolls vertically (lockstep paging never
+  splits a measure). Digits and modifier marks stay upright. Modifiers sit left of the digit
+  (**modifiers: right** puts them on its right). Barlines run across, and held cells
+  are drawn as a short vertical bar. Markings sit left of the stream in columns. Each takes the
+  width it needs, and its text wraps when the screen is too narrow. A marking that would run
+  into an earlier one moves one column further out. The arpeggio wiggle moves out of the stream into
+  a lane left of the origin line, so a rolled chord no longer needs a column of its own. The pedal
+  lane goes left or right of the stream (**pedal: left/right**). Separate hands sit side by side,
+  left hand on the left, under a thick bar on the origin side. **Order: inverted** mirrors all of
+  it left to right. The PDF cuts the stream into pages at barlines, scaled only to fit the page's width.
 - **Sheet pane → Origin line / Octave lines** are number fields for the origin line and octave line
   stroke widths, in min-box units (0.01–0.25; defaults 0.06 and 0.03).
 - The sheet sits in Keyflow's `Document`. **Sheet pane → Lockstep scrolling** switches
@@ -296,7 +309,9 @@ low to high. Dashes only draw how long a note lasts, so the cursor skips them.
   document), keeping the cursor's place in the stack counted from the bottom. **Up** and
   **Down** go to the next higher or lower note in the frame, then on into the next or previous
   frame (like Left and Right in text). They follow the screen: with the default Order (octave 0
-  on top) the higher note is below, so Down goes higher.
+  on top) the higher note is below, so Down goes higher. Transposed, time runs down the page, so **Up** and **Down** go to
+  the previous and next timeframe, and **Left** and **Right** go to the lower and higher note
+  (reversed with Order: inverted).
 - The **width** is how long each written note lasts, a default like the octave: it starts at
   1/4 of a measure (one timeframe at the default resolution 4). **w** then hex digits sets it in
   timeframes of the cursor's line, with as many digits as the resolution needs to write

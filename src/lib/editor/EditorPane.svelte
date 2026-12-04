@@ -14,11 +14,17 @@
   import { importScore } from '../import';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
+  import SideMarks from '../sheet/SideMarks.svelte';
 
-  let { lineWidths, inverted = false, simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
+  let { lineWidths, inverted = false, transposed = false, simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
     lineWidths: LineWidths;
     /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
     inverted?: boolean;
+    /**
+     * The sheet's transpose setting: the stream runs down the page, like the sheet's. Up and Down
+     * then step through time, Left and Right through the notes of a frame.
+     */
+    transposed?: boolean;
     simplifyOctaveLine?: boolean;
     persistentLines?: boolean;
     holdSymbol?: HoldSymbol;
@@ -182,8 +188,12 @@
     run(() => editor.next());
   }
   // Up and Down go to the next higher or lower note (then on into the next or previous frame).
-  const up = () => run(() => editor.nodeStep(inverted ? 1 : -1));
-  const down = () => run(() => editor.nodeStep(inverted ? -1 : 1));
+  // Transposed, time runs down: Up and Down step frames, and Left and Right step notes
+  // (pitch rises to the right, or to the left when inverted).
+  const up = () => run(() => (transposed ? editor.frameStep(-1) : editor.nodeStep(inverted ? 1 : -1)));
+  const down = () => run(() => (transposed ? editor.frameStep(1) : editor.nodeStep(inverted ? -1 : 1)));
+  const left = () => run(() => (transposed ? editor.nodeStep(inverted ? 1 : -1) : editor.frameStep(-1)));
+  const right = () => run(() => (transposed ? editor.nodeStep(inverted ? -1 : 1) : editor.frameStep(1)));
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
@@ -238,6 +248,13 @@
   const ORIGIN = $derived(lineWidths.origin * min_box.value);
   const OCTAVE = $derived(lineWidths.octave * min_box.value);
   const GAP = $derived(Math.max(4, min_box.value / 8, ORIGIN + 2, OCTAVE + 2));
+  // Transposed sizes, as in the sheet: L is a display cell along the stream, P a digit's slot across it.
+  const L = $derived(transposed ? ROW * .8 : CELL);
+  const P = $derived(transposed ? ROW * .6 : ROW);
+  /** Transposed, a stream's drawing swaps its axes: x runs down the page and y across it. */
+  const SWAP = 'matrix(0 1 1 0 0 0)';
+  /** Puts an upright digit at (x, y) of a stream's drawing, whatever its orientation. */
+  const at = (x: number, y: number) => (transposed ? { x: 0, y: 0, transform: `translate(${x} ${y}) ${SWAP}` } : { x, y });
   let width = $state(0);
 
   type View = {
@@ -260,7 +277,7 @@
     }
     const song = toSong(shown.project, 'editor', pending);
     const columns = Math.max(4, Math.floor((width - 16) / CELL));
-    const systems = layoutSystems(song.measures, columns, editor.project.dual);
+    const systems = layoutSystems(song.measures, columns, editor.project.dual, transposed);
     const { cursor } = editor;
     const handName = editor.project.dual ? cursor.hand : 'both';
     let found: View['cursor'];
@@ -275,7 +292,7 @@
         const per = measure.resolution / spot.resolution;
         const from = measure.columnOf[spot.cell * per];
         const to = measure.columnOf[(spot.cell + 1) * per - 1] + 1;
-        head = { measure, hand: handName, x: (from + (guess.head - whole) * (to - from)) * CELL * measure.unit };
+        head = { measure, hand: handName, x: (from + (guess.head - whole) * (to - from)) * L * measure.unit };
       }
     }
     systems.forEach((system, s) => {
@@ -304,14 +321,14 @@
       }
       found = { system: s, hand: handName, measure, from, to, note };
     });
-    const marks = layoutMarks(systems);
+    const stackedHands = systems.map((system) => (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
+      hand, stream, stacked: stackStream(stream, { row: P, mod: 0, gap: GAP }, simplifyOctaveLine, persistentLines),
+    })));
+    // Transposed, markings wrap to what the streams leave of the width (see the sheet).
+    const across = stackedHands[0]?.reduce((sum, { stacked }) => sum + stacked.height + ROW / 4, 0) ?? 0;
+    const marks = layoutMarks(systems, transposed ? Math.max(4, Math.floor((width - 16 - across - ROW / 2) / CELL)) : undefined);
     return {
-      systems: systems.map((system, s) => ({
-        marks: marks[s],
-        hands: (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
-          hand, stream, stacked: stackStream(stream, { row: ROW, mod: 0, gap: GAP }, simplifyOctaveLine, persistentLines),
-        })),
-      })),
+      systems: systems.map((system, s) => ({ marks: marks[s], hands: stackedHands[s] })),
       cursor: found,
       head,
     };
@@ -332,19 +349,22 @@
     return undefined;
   });
   let playheadRect = $state<SVGRectElement>();
-  $effect(() => { void player.position; (playheadRect?.closest('.editor-system') ?? playheadRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  // Keep the playhead in view (its whole line, or transposed, the playhead itself).
+  $effect(() => { void player.position; ((transposed ? null : playheadRect?.closest('.editor-system')) ?? playheadRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
 
   const flip = (y: number, height: number) => (inverted ? height - y : y);
   function offsets(stream: StreamLayout) {
     let x = 0;
-    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * CELL; return start; });
+    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * L; return start; });
   }
-  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * CELL;
+  /** A stream's length in px (its width, or transposed its height). */
+  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * L;
 
   /** Click a measure: the cursor goes to the cell under the pointer, on its line. */
   function clickMeasure(event: MouseEvent, measure: MeasureLayout, hand: string) {
     const box = (event.currentTarget as SVGGraphicsElement).getBoundingClientRect();
-    const at = Math.max(0, Math.min(.999999, (event.clientX - box.left) / box.width));
+    const along = transposed ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width;
+    const at = Math.max(0, Math.min(.999999, along));
     run(() => {
       const target = hand === 'left' ? 'left' : 'right';
       const lines = editor.stream(measure.index, target).lines;
@@ -357,7 +377,7 @@
 
   // Keep the cursor in view.
   let cursorRect = $state<SVGRectElement>();
-  $effect(() => { void version; (cursorRect?.closest('.editor-system') ?? cursorRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  $effect(() => { void version; ((transposed ? null : cursorRect?.closest('.editor-system')) ?? cursorRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
 
   const status = $derived.by(() => {
     void version;
@@ -446,8 +466,8 @@
         </SubKeyframe>
       </div>
       <div class="editor-group" aria-label="Cursor">
-        <StaticButton keys="arrowleft" on_close={() => run(() => editor.frameStep(-1))}><span class="visually-hidden">left</span></StaticButton>
-        <StaticButton keys="arrowright" on_close={() => run(() => editor.frameStep(1))}><span class="visually-hidden">right</span></StaticButton>
+        <StaticButton keys="arrowleft" on_close={left}><span class="visually-hidden">left</span></StaticButton>
+        <StaticButton keys="arrowright" on_close={right}><span class="visually-hidden">right</span></StaticButton>
         <StaticButton keys="arrowup" on_close={up}><span class="visually-hidden">up</span></StaticButton>
         <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
         {#if focused}
@@ -485,11 +505,15 @@
   </InputFrame>
 
   <div class="editor-scroll" bind:clientWidth={width}>
-    <div class="editor-streams" data-measures={status.measures}>
+    <div class="editor-streams" class:transposed data-measures={status.measures} data-transposed={transposed}>
       {#each view.systems as system, index}
         {@const top = system.hands[0].stream}
-        <div class="sheet-stream-box editor-system" class:hands={system.hands.length > 1} class:inverted data-system={index}>
-          {#if system.marks.texts.length}
+        <div class="sheet-stream-box editor-system" class:hands={system.hands.length > 1} class:inverted class:transposed data-system={index}>
+          {#if transposed}
+            {#if system.marks.texts.length}
+              <SideMarks marks={system.marks} length={streamWidth(top)} cell={CELL} line={L} row={ROW} mirrored={inverted} order={inverted ? 5 : 0} />
+            {/if}
+          {:else if system.marks.texts.length}
             <svg class="sheet-marks" width={streamWidth(top)} height={ROW * system.marks.rows} viewBox={`0 0 ${streamWidth(top)} ${ROW * system.marks.rows}`}
               role="img" aria-label="Markings">
               {#each system.marks.texts as mark}
@@ -498,22 +522,26 @@
               {/each}
             </svg>
           {/if}
-          <div class="sheet-hands">
+          <div class="sheet-hands" style:order="2">
             {#each system.hands as { hand, stream, stacked }}
               {@const height = stacked.height}
               {@const xs = offsets(stream)}
-              <svg class="sheet-stream editor-stream" data-hand={hand} width={streamWidth(stream)} {height} viewBox={`0 0 ${streamWidth(stream)} ${height}`}
+              {@const length = streamWidth(stream)}
+              <!-- Transposed, the drawing swaps its axes: x runs down the page. -->
+              <svg class="sheet-stream editor-stream" data-hand={hand} width={transposed ? height : length} height={transposed ? length : height}
+                viewBox={transposed ? `0 0 ${height} ${length}` : `0 0 ${length} ${height}`}
                 role="img" aria-label={`${hand === 'both' ? '' : `${hand} hand, `}measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
+                <g transform={transposed ? SWAP : undefined}>
                 <line class="octave-zero" style:stroke={octaveLineColor(0)} x1="0" x2={streamWidth(stream)}
                   y1={flip(ORIGIN / 2, height)} y2={flip(ORIGIN / 2, height)} stroke-width={ORIGIN} />
                 {#each stacked.lines as line}
                   {@const y = flip(line.y, height)}
                   <line class="octave-line" data-octave={line.octave} style:stroke={octaveLineColor(line.octave)} stroke-width={OCTAVE}
-                    x1={stream.x[line.from] * CELL + 1} x2={stream.x[line.to] * CELL - 1} y1={y} y2={y} />
+                    x1={stream.x[line.from] * L + 1} x2={stream.x[line.to] * L - 1} y1={y} y2={y} />
                 {/each}
                 {#each stacked.glyphs as glyph}
-                  {@const x0 = stream.x[glyph.column] * CELL + 1}
-                  {@const x1 = stream.x[glyph.column + 1] * CELL - 1}
+                  {@const x0 = stream.x[glyph.column] * L + 1}
+                  {@const x1 = stream.x[glyph.column + 1] * L - 1}
                   {@const cx = (x0 + x1) / 2}
                   {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
                   {@const gt = Math.min(...ends)}
@@ -534,11 +562,11 @@
                   </g>
                 {/each}
                 {#each stream.measures as measure, m}
-                  {@const U = CELL * measure.unit}
+                  {@const U = L * measure.unit}
                   <!-- svelte-ignore a11y_click_events_have_key_events -->
                   <g class="sheet-measure editor-measure" data-index={measure.index} transform={`translate(${xs[m]} 0)`}
                     onclick={(event) => clickMeasure(event, measure, hand)} role="presentation">
-                    <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * CELL} {height} />
+                    <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                     {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
                     {#if playhead && playhead.measure === measure && playhead.hand === hand}
                       <rect bind:this={playheadRect} class="editor-playhead" data-measure={measure.index} x={playhead.from * U} y="0"
@@ -546,7 +574,7 @@
                     {/if}
                     {#if !playing && view.cursor && view.cursor.measure === measure}
                       {@const slot = stacked.tops.get(view.cursor.note) ?? 0}
-                      {@const h = stacked.heights.get(view.cursor.note) ?? ROW}
+                      {@const h = stacked.heights.get(view.cursor.note) ?? P}
                       <rect bind:this={cursorRect} class="editor-cursor" data-mode={status.mode} data-measure={measure.index} data-line={editor.cursor.line}
                         data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
                         y={inverted ? height - slot - h : slot} height={h} />
@@ -558,19 +586,19 @@
                       {#if !note.cursor && !note.skip}
                         {@const t = stacked.tops.get(note)!}
                         {@const nh = stacked.heights.get(note)!}
-                        {@const y = (inverted ? height - t - nh : t) + ROW / 2}
+                        {@const y = (inverted ? height - t - nh : t) + P / 2}
                         <!-- Live preview: cells not confirmed yet are drawn as a half-opaque outline. -->
                         {#if !note.tied}
                           <text class="sheet-note" class:unconfirmed={note.pending === 0} data-midi={note.midi} data-line={note.level ?? 0}
                             data-live={note.pending === undefined ? undefined : note.pending === 0 ? 'unconfirmed' : 'confirmed'}
                             style:fill={octaveLineColor(note.octave)} style:stroke={octaveLineColor(note.octave)}
-                            x={(note.frame + note.step / 2) * U} {y}>{note.digit}</text>
+                            {...at((note.frame + note.step / 2) * U, y)}>{note.digit}</text>
                         {/if}
                         {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
                           {@const own = (note.tied ? 0 : 1) + i}
                           {@const x0 = (note.frame + own * note.step) * U}
                           {@const w = note.step * U}
-                          <Hold symbol={holdSymbol} {x0} {w} {y} cell={CELL} color={octaveLineColor(note.octave)} digit={note.digit}
+                          <Hold symbol={holdSymbol} {x0} {w} {y} cell={L} upright={transposed} color={octaveLineColor(note.octave)} digit={note.digit}
                             unconfirmed={note.pending !== undefined && own >= note.pending}
                             live={note.pending === undefined ? undefined : own >= note.pending ? 'unconfirmed' : 'confirmed'} />
                         {/each}
@@ -578,6 +606,7 @@
                     {/each}
                   </g>
                 {/each}
+                </g>
               </svg>
             {/each}
           </div>
@@ -620,6 +649,18 @@
     border-bottom: calc(var(--min-box) / 8) solid var(--primary); padding-bottom: calc(var(--min-box) / 8);
   }
   .sheet-stream, .sheet-marks { display: block; overflow: visible; }
+  /* Transposed: markings and hands side by side; separate hands put the left hand on the left. */
+  .editor-streams.transposed { width: fit-content; }
+  .sheet-stream-box.transposed { display: flex; flex-direction: row; align-items: flex-start; gap: calc(var(--min-box) / 8); width: fit-content; }
+  .sheet-stream-box.transposed .sheet-hands { flex-direction: row; }
+  .sheet-stream-box.hands.transposed .sheet-hands {
+    border-top: 0; padding-top: 0; border-bottom: 0; padding-bottom: 0;
+    border-left: calc(var(--min-box) / 8) solid var(--primary); padding-left: calc(var(--min-box) / 8);
+  }
+  .sheet-stream-box.hands.transposed.inverted .sheet-hands {
+    border-left: 0; padding-left: 0;
+    border-right: calc(var(--min-box) / 8) solid var(--primary); padding-right: calc(var(--min-box) / 8);
+  }
   .sheet-mark { fill: currentColor; font-size: calc(var(--min-box) * .8); font-family: var(--font-mono, ui-monospace, monospace); dominant-baseline: central; white-space: pre; }
   .octave-zero, .octave-line { stroke: currentColor; }
   .octave-glyph line { stroke-linecap: round; }

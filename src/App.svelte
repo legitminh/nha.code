@@ -85,6 +85,8 @@
   let holdSymbol = $state<HoldSymbol>(readPref('sheet:hold-symbol', 'dash', (value): value is HoldSymbol => HOLD_SYMBOLS.includes(value as HoldSymbol)));
   let repeatMode = $state(readPref('sheet:repetition', 'expand', (value): value is RepeatMode => REPEAT_MODES.includes(value as RepeatMode)));
   let inverted = $state(readPref('sheet:inverted', false, isBoolean));
+  /** Sheet pane → transpose: the sheet, the editor and the PDF run down the page. */
+  let sheetTransposed = $state(readPref('sheet:transposed', false, isBoolean));
   let articulations = $state(readPref('sheet:articulations', true, isBoolean));
   let modifierPosition = $state(readPref('sheet:modifiers', 'above', (value): value is 'above' | 'below' => value === 'above' || value === 'below'));
   let autoscroll = $state(readPref('sheet:autoscroll', true, isBoolean));
@@ -301,6 +303,11 @@
     writePref('sheet:inverted', value);
   }
 
+  function setSheetTransposed(value: boolean) {
+    sheetTransposed = value;
+    writePref('sheet:transposed', value);
+  }
+
   function setPersistentLines(value: boolean) {
     persistentLines = value;
     writePref('sheet:persistent-octave-lines', value);
@@ -357,7 +364,7 @@
           ontranspose={setTransposed} oninstrument={selectInstrument} onrange={selectRange}
           {margins} onmargin={setMargin} {lineWidths} online={setLineWidth}
           {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
-          {inverted} oninverted={setInverted} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
+          {inverted} oninverted={setInverted} {sheetTransposed} onsheettransposed={setSheetTransposed} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
           {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
           {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument}
           {holdSymbol} onholdsymbol={setHoldSymbol} {persistentLines} onpersistentlines={setPersistentLines} />
@@ -411,7 +418,7 @@
       {#if showEditor}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="editor-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('editor'); }}>
-          <EditorPane bind:this={editorPane} {lineWidths} {inverted} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
+          <EditorPane bind:this={editorPane} {lineWidths} {inverted} transposed={sheetTransposed} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
           toolsTarget={editorTools} onactivate={() => enter('editor')} onleave={editorLeft}
           instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
           onpreview={previewNote} /></div>
@@ -419,7 +426,7 @@
       {#if showSheet}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="sheet-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('sheet'); }}
-          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} {articulations} {modifierPosition} {pedalPosition}
+          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} transposed={sheetTransposed} {articulations} {modifierPosition} {pedalPosition}
           follow={autoscroll && player.playing ? player.position : undefined}
           playhead={pointer ? player.position : undefined} onseek={pointer ? (measure) => player.seek(measure) : undefined}
           {picking} onpick={pickStart} oncancelpick={() => { picking = false; }}

@@ -75,3 +75,14 @@ test('saved settings are validated', () => {
   assert.ok(!isPdfSettings({ scale: null, margins: { ...margins, left: 200 } }));
   assert.ok(!isPdfSettings(null));
 });
+
+test('a transposed sheet is cut into page-long pieces at barlines', async () => {
+  const { sliceLine, transposedScale } = await import('../src/lib/sheet/pdf-layout.ts');
+  // Measures every 100 px; a page holds 250 px: cut at 200, then 400, then the rest.
+  assert.deepEqual(sliceLine(500, [0, 100, 200, 300, 400], 250), [[0, 200], [200, 400], [400, 500]]);
+  // A measure longer than a page is cut inside it.
+  assert.deepEqual(sliceLine(600, [0, 500], 250), [[0, 250], [250, 500], [500, 600]]);
+  // Only the width has to fit: a narrow sheet prints at screen size, a wide one shrinks to the width.
+  assert.equal(transposedScale(300, DEFAULT_PDF_SETTINGS), 1);
+  assert.ok(Math.abs(transposedScale(1400, DEFAULT_PDF_SETTINGS) * 1400 * PX_MM - area.width) < 1e-9);
+});

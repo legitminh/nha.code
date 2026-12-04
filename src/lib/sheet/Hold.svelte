@@ -12,7 +12,7 @@
    * One held cell of a note: a dash across the cell, a dot in its middle, or the note's own
    * digit in its colour at half opacity.
    */
-  let { symbol = 'dash', x0, w, y, cell, color, digit, unconfirmed = false, live }: {
+  let { symbol = 'dash', x0, w, y, cell, color, digit, unconfirmed = false, upright = false, live }: {
     symbol?: HoldSymbol;
     /** The cell's left edge and width, and the row's centre (px). */
     x0: number;
@@ -22,6 +22,8 @@
     cell: number;
     color: string;
     digit: string;
+    /** The stream's drawing swaps its axes (transposed): keep the faded digit upright. The dash then runs down the stream. */
+    upright?: boolean;
     /** Editor live playing: this cell is not confirmed yet. */
     unconfirmed?: boolean;
     live?: string;
@@ -32,7 +34,12 @@
 {#if symbol === 'dot'}
   <circle class="hold hold-dot" class:unconfirmed data-live={live} style:fill={color} cx={x0 + w / 2} cy={y} r={Math.max(1.5, cell / 10)} />
 {:else if symbol === 'digit'}
-  <text class="hold hold-digit" class:unconfirmed data-live={live} style:fill={color} x={x0 + w / 2} {y}>{digit}</text>
+  {#if upright}
+    <text class="hold hold-digit" class:unconfirmed data-live={live} style:fill={color} x="0" y="0"
+      transform={`translate(${x0 + w / 2} ${y}) matrix(0 1 1 0 0 0)`}>{digit}</text>
+  {:else}
+    <text class="hold hold-digit" class:unconfirmed data-live={live} style:fill={color} x={x0 + w / 2} {y}>{digit}</text>
+  {/if}
 {:else}
   <line class="hold" class:unconfirmed data-live={live} style:stroke={color} x1={x0 + inset} x2={x0 + w - inset} y1={y} y2={y} />
 {/if}

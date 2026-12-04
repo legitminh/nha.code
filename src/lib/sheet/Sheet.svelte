@@ -1,5 +1,6 @@
 <script lang="ts">
   import Hold, { type HoldSymbol } from './Hold.svelte';
+  import SideMarks from './SideMarks.svelte';
   import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
   import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout } from './layout';
@@ -11,9 +12,15 @@
 
   import type { Position } from './timeline';
 
-  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
+  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, transposed = false, articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
     onseek, onsong }: {
     songId: string; lineWidths: LineWidths; separateHands?: boolean; inverted?: boolean;
+    /**
+     * Transposed: the stream runs down the page (time goes down, octaves rise to the right) and
+     * never wraps. Digits and marks stay upright; modifiers sit beside the digit, markings and the
+     * arpeggio wiggle beside the stream on its origin side. Inverted mirrors it left to right.
+     */
+    transposed?: boolean;
     /** How repeated sections are shown; playback always follows them. */
     repeatMode?: RepeatMode;
     /** Simplify octave line: in each column, four lines in a row past the origin become a diamond, then two become a V. */
@@ -53,13 +60,42 @@
   let song = $state<Song | undefined>();
   let error = $state('');
   let width = $state(0);
-  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), Math.max(1, Math.floor((width - 16) / CELL)), separateHands) : []);
-  const marks = $derived(layoutMarks(systems));
+  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), Math.max(1, Math.floor((width - 16) / CELL)), separateHands, transposed) : []);
+  // Transposed sizes: a display cell is T tall along the stream; a digit's slot is P wide across it.
+  const T = $derived(transposed ? ROW * .8 : CELL);
+  const P = $derived(transposed ? ROW * .6 : ROW);
+  /** Along the stream, one display cell (CELL across the page, T down it). */
+  const L = $derived(T);
+  /** Transposed: the lane beside each stream for arpeggio wiggles (when the song has any). */
+  const LANE = $derived(transposed && articulations && song?.measures.some((m) => m.notes.some((n) => n.art?.includes('arpeggio'))) ? CELL : 0);
+  const stackedSystems = $derived(systems.map((system) => system.hands.map(({ stream }) => stack(stream))));
+  const PEDAL = $derived(ROW * .6);
+  /** Transposed: the markings get what the streams (and the pedal lane) leave of the width, and wrap to it. */
+  const wrap = $derived.by(() => {
+    if (!transposed) return undefined;
+    const streams = stackedSystems[0]?.reduce((sum, stacked) => sum + stacked.height + LANE + ROW / 4, 0) ?? 0;
+    return Math.max(4, Math.floor((width - 16 - streams - (hasPedal ? PEDAL : 0) - ROW / 2) / CELL));
+  });
+  const marks = $derived(layoutMarks(systems, wrap));
   const hasPedal = $derived(!!song?.measures.some((measure) => measure.pedals?.length));
   // Pedal marks come from the played measures (a measure's index is its played index).
   const played = $derived(song ? expandSong(song).song : undefined);
   const pedals = $derived(played && hasPedal ? layoutPedals(systems, played.measures) : []);
   const HAND_NAMES: Record<string, string> = { right: 'Right hand', left: 'Left hand' };
+  /** Transposed, a stream's drawing swaps its axes: x runs down the page and y across it. */
+  const SWAP = 'matrix(0 1 1 0 0 0)';
+  /** Puts an upright glyph (text, a modifier) at (x, y) of a stream's drawing, whatever its orientation. */
+  const at = (x: number, y: number) => (transposed ? { x: 0, y: 0, transform: `translate(${x} ${y}) ${SWAP}` } : { x, y });
+  /** A transform drawing upright marks around (x, y) of a stream's drawing. */
+  const glyphAt = (x: number, y: number) => `translate(${x} ${y})${transposed ? ` ${SWAP}` : ''}`;
+  /** must_view while `on`: Keyflow's lockstep paging never splits the element across pages. */
+  function pageWhole(node: Element, on: boolean) {
+    let off = on ? must_view(node as HTMLElement).destroy : undefined;
+    return {
+      update(next: boolean) { off?.(); off = next ? must_view(node as HTMLElement).destroy : undefined; },
+      destroy() { off?.(); },
+    };
+  }
   /** Inverted order mirrors each stream vertically: octave 0 and its border go to the bottom. */
   const flip = (y: number, height: number) => (inverted ? height - y : y);
 
@@ -83,34 +119,43 @@
   });
 
   // Autoscroll: when the followed cursor reaches another line, bring that line to the top.
+  // Transposed (one long stream), bring each measure it reaches to the top instead.
   let streamsBox = $state<HTMLElement>();
   let followed = -1;
   $effect(() => {
     const measure = follow?.measure;
     if (measure === undefined || !streamsBox) { followed = -1; return; }
-    const line = streamsBox.querySelector(`.sheet-measure[data-plays~="${measure}"]`)?.closest<HTMLElement>('.sheet-stream-box');
+    const found = streamsBox.querySelector<SVGGElement>(`.sheet-measure[data-plays~="${measure}"]`);
+    if (transposed) {
+      if (!found || measure === followed) return;
+      followed = measure;
+      found.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return;
+    }
+    const line = found?.closest<HTMLElement>('.sheet-stream-box');
     const index = Number(line?.dataset.system ?? -1);
     if (!line || index === followed) return;
     followed = index;
     line.scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
 
-  // A note with modifiers gets an extra half row for them, above or below the digit.
-  const MOD = $derived(ROW / 2);
+  // A note with modifiers gets an extra half row for them, above or below the digit
+  // (transposed: half a box to the left or right of it).
+  const MOD = $derived(transposed ? CELL : ROW / 2);
   /** Each column stacks outward from the origin line on its own (see stackStream). */
-  const stack = (stream: StreamLayout) => stackStream(stream, { row: ROW, mod: articulations ? MOD : 0, gap: GAP }, simplifyOctaveLine, persistentLines);
+  const stack = (stream: StreamLayout) => stackStream(stream, { row: P, mod: articulations ? MOD : 0, gap: GAP }, simplifyOctaveLine, persistentLines);
 
   /** Where a note's digit and its modifiers sit, after any inversion. */
   function place(stacked: StackedStream, note: SheetNote, height: number) {
     const top = stacked.tops.get(note)!;
     const h = stacked.heights.get(note)!;
     const visualTop = inverted ? height - top - h : top;
-    const room = h > ROW;
+    const room = h > P;
     const below = modifierPosition === 'below';
     if (note.skip) return { y: visualTop + h / 2, modY: visualTop + h / 2 };
     return {
-      y: visualTop + (room && !below ? MOD : 0) + ROW / 2,
-      modY: below ? visualTop + ROW + MOD / 2 : visualTop + MOD / 2,
+      y: visualTop + (room && !below ? MOD : 0) + P / 2,
+      modY: below ? visualTop + P + MOD / 2 : visualTop + MOD / 2,
     };
   }
 
@@ -119,7 +164,7 @@
     const runs: [number, number][] = [];
     let x = 0;
     for (const measure of stream.measures) {
-      const end = x + widthOf(measure) * CELL;
+      const end = x + widthOf(measure) * L;
       if (!measure.section) {
         const last = runs.at(-1);
         if (last && last[1] === x) last[1] = end;
@@ -132,11 +177,11 @@
 
   function offsets(stream: StreamLayout) {
     let x = 0;
-    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * CELL; return start; });
+    return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * L; return start; });
   }
 
-  /** A stream's width in px. */
-  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * CELL;
+  /** A stream's length in px (its width, or transposed its height). */
+  const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * L;
 </script>
 
 <section class="sheet-screen" aria-label="Sheet">
@@ -153,13 +198,19 @@
           <StaticButton keys="escape" on_close={() => oncancelpick?.()}>Cancel</StaticButton>
         </div>
       {/if}
-      <div class="sheet-streams" bind:this={streamsBox} data-song={song.id} aria-label={`${song.title}, ${song.composer}`}>
+      <div class="sheet-streams" class:transposed bind:this={streamsBox} data-song={song.id} data-transposed={transposed} aria-label={`${song.title}, ${song.composer}`}>
         {#each systems as system, index}
           {@const top = system.hands[0].stream}
           {@const marked = marks[index]}
-          <!-- One system: markings, then a stream or a mega stream of both hands. Paging never splits it. -->
-          <div class="sheet-stream-box" class:hands={system.hands.length > 1} class:inverted data-system={index} use:must_view>
-          {#if marked.texts.length || marked.hairpins.length}
+          {@const length = streamWidth(top)}
+          <!-- One system: markings, then a stream or a mega stream of both hands. Paging never splits it
+               (transposed, the whole song is one system: paging never splits a measure instead). -->
+          <div class="sheet-stream-box" class:hands={system.hands.length > 1} class:inverted class:transposed data-system={index} use:pageWhole={!transposed}>
+          {#if transposed}
+            {#if marked.texts.length || marked.hairpins.length || marked.voltas.length}
+              <SideMarks marks={marked} {length} cell={CELL} line={L} row={ROW} mirrored={inverted} order={inverted ? 5 : 0} />
+            {/if}
+          {:else if marked.texts.length || marked.hairpins.length}
             <svg class="sheet-marks" width={streamWidth(top)} height={ROW * marked.rows} viewBox={`0 0 ${streamWidth(top)} ${ROW * marked.rows}`}
               role="img" aria-label="Markings">
               {#each marked.texts as mark}
@@ -189,48 +240,57 @@
             </svg>
           {/if}
           {#snippet pedalStream()}
-            {@const h = ROW * .6}
-            <svg class="sheet-pedal" data-position={pedalPosition} width={streamWidth(top)} height={h}
-              viewBox={`0 0 ${streamWidth(top)} ${h}`} role="img" aria-label="Sustain pedal">
+            <!-- Transposed, the pedal lane runs down beside the stream: "above" on its left, "below" on its right. -->
+            {@const h = PEDAL}
+            <svg class="sheet-pedal" data-position={pedalPosition} width={transposed ? h : length} height={transposed ? length : h}
+              viewBox={transposed ? `0 0 ${h} ${length}` : `0 0 ${length} ${h}`} style:order={pedalPosition === 'above' ? 1 : 3}
+              role="img" aria-label="Sustain pedal">
+              <g transform={transposed ? SWAP : undefined}>
               {#each pedals[index] as span}
-                {@const x1 = span.from * CELL + 1}
-                {@const x2 = span.to * CELL - 1}
+                {@const x1 = span.from * L + 1}
+                {@const x2 = span.to * L - 1}
                 {@const base = pedalPosition === 'below' ? h * .8 : h * .2}
                 {@const tip = pedalPosition === 'below' ? h * .25 : h * .75}
                 <g class="pedal-span" data-from={span.from} data-to={span.to}>
                   {#if !span.continued}<line x1={x1} x2={x1} y1={tip} y2={base} />{/if}
                   <line {x1} x2={x2} y1={base} y2={base} />
                   {#each span.changes as change}
-                    {@const cx = change * CELL}
-                    <polyline fill="none" points={`${cx - CELL / 3},${base} ${cx},${tip} ${cx + CELL / 3},${base}`} />
+                    {@const cx = change * L}
+                    <polyline fill="none" points={`${cx - L / 3},${base} ${cx},${tip} ${cx + L / 3},${base}`} />
                   {/each}
                   {#if !span.open}<line x1={x2} x2={x2} y1={tip} y2={base} />{/if}
                 </g>
               {/each}
+              </g>
             </svg>
           {/snippet}
           {#if hasPedal && pedalPosition === 'above'}{@render pedalStream()}{/if}
-          <div class="sheet-hands">
+          <div class="sheet-hands" style:order="2">
           {#if picking}
             <div class="pick-layer">
               {#each offsets(top) as x, m}
-                <div class="pick-start" style:left={`${x}px`} data-index={top.measures[m].index}>
+                <div class="pick-start" style:left={transposed ? undefined : `${x}px`} style:top={transposed ? `${x}px` : undefined} data-index={top.measures[m].index}>
                   <ButtonPositional on_close={() => onpick?.(top.measures[m].index)}
-                    ><span class="visually-hidden">Start from measure {top.measures[m].number}</span><span aria-hidden="true">▶</span></ButtonPositional>
+                    ><span class="visually-hidden">Start from measure {top.measures[m].number}</span><span aria-hidden="true">{transposed ? '▼' : '▶'}</span></ButtonPositional>
                 </div>
               {/each}
             </div>
           {/if}
           {#if top.measures.some((measure) => measure.deleted.length)}
-            <!-- Deleted time frames of short measures: a tall cross over the whole stream for each. -->
-            <svg class="deleted-layer" width={streamWidth(top)} height="100%" aria-hidden="true">
+            <!-- Deleted time frames of short measures: a tall cross over the whole stream for each (transposed: a wide one). -->
+            <svg class="deleted-layer" width={transposed ? '100%' : streamWidth(top)} height={transposed ? length : '100%'} aria-hidden="true">
               {#each top.measures as measure, m}
                 {#each measure.deleted as column}
-                  {@const w = CELL * measure.unit}
+                  {@const w = L * measure.unit}
                   {@const x = offsets(top)[m] + column * w}
                   <g class="deleted-frame" data-index={measure.index} data-column={column}>
-                    <line x1={x + w * .15} x2={x + w * .85} y1="2%" y2="98%" />
-                    <line x1={x + w * .85} x2={x + w * .15} y1="2%" y2="98%" />
+                    {#if transposed}
+                      <line y1={x + w * .15} y2={x + w * .85} x1="2%" x2="98%" />
+                      <line y1={x + w * .85} y2={x + w * .15} x1="2%" x2="98%" />
+                    {:else}
+                      <line x1={x + w * .15} x2={x + w * .85} y1="2%" y2="98%" />
+                      <line x1={x + w * .85} x2={x + w * .15} y1="2%" y2="98%" />
+                    {/if}
                   </g>
                 {/each}
               {/each}
@@ -239,20 +299,25 @@
           {#each offsets(top) as x, m}
             {@const section = top.measures[m].section}
             {#if section}
-              <!-- A § measure: § over the section id's digits, on the stream's border; not a chord. -->
-              <div class="section-stack" class:inverted style:left={`${x}px`} style:width={`${CELL}px`} data-section={section}
+              <!-- A § measure: § over the section id's digits, on the stream's border; not a chord.
+                   Transposed: § then the digits across, on the stream's origin side. -->
+              <div class="section-stack" class:inverted class:transposed style:left={transposed ? (inverted ? undefined : `${LANE}px`) : `${x}px`} style:width={transposed ? undefined : `${CELL}px`}
+                style:top={transposed ? `${x}px` : undefined} style:height={transposed ? `${L}px` : undefined} data-section={section}
                 aria-label={`Repeat section ${section}`}>
                 {#each ['§', ...section] as char}<span>{char}</span>{/each}
               </div>
             {/if}
           {/each}
-          {#each inverted ? [...system.hands].reverse() : system.hands as { hand, stream }}
+          {#each inverted ? [...system.hands.entries()].reverse() : [...system.hands.entries()] as [hi, { hand, stream }]}
           {@const xs = offsets(stream)}
-          {@const stacked = stack(stream)}
+          {@const stacked = stackedSystems[index][hi]}
           {@const height = stacked.height}
-          <svg class="sheet-stream" data-stream={index} data-hand={hand} width={streamWidth(stream)} height={height}
-            viewBox={`0 0 ${streamWidth(stream)} ${height}`} role="img"
+          {@const across = height + LANE}
+          <!-- Transposed, the drawing swaps its axes (x runs down the page); the arpeggio lane is on the origin side. -->
+          <svg class="sheet-stream" data-stream={index} data-hand={hand} width={transposed ? across : streamWidth(stream)} height={transposed ? streamWidth(stream) : height}
+            viewBox={transposed ? `0 0 ${across} ${streamWidth(stream)}` : `0 0 ${streamWidth(stream)} ${height}`} role="img"
             aria-label={`${hand === 'both' ? '' : `${HAND_NAMES[hand]}, `}measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
+            <g transform={transposed ? `matrix(0 1 1 0 ${inverted ? 0 : LANE} 0)` : undefined}>
             {#each originRuns(stream) as [x1, x2]}
               <line class="octave-zero" data-line="0" style:stroke={octaveLineColor(0)} {x1} {x2}
                 y1={flip(ORIGIN / 2, height)} y2={flip(ORIGIN / 2, height)} stroke-width={ORIGIN} />
@@ -260,12 +325,12 @@
             {#each stacked.lines as line}
               {@const y = flip(line.y, height)}
               <line class="octave-line" data-octave={line.octave} data-line={line.octave} style:stroke={octaveLineColor(line.octave)} stroke-width={OCTAVE}
-                x1={stream.x[line.from] * CELL + 1} x2={stream.x[line.to] * CELL - 1} y1={y} y2={y} />
+                x1={stream.x[line.from] * L + 1} x2={stream.x[line.to] * L - 1} y1={y} y2={y} />
             {/each}
             {#each stacked.glyphs as glyph}
               <!-- Simplify octave line: a diamond for four lines, a V for two; colors go top left to bottom right. -->
-              {@const x0 = stream.x[glyph.column] * CELL + 1}
-              {@const x1 = stream.x[glyph.column + 1] * CELL - 1}
+              {@const x0 = stream.x[glyph.column] * L + 1}
+              {@const x1 = stream.x[glyph.column + 1] * L - 1}
               {@const cx = (x0 + x1) / 2}
               {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
               {@const top = Math.min(...ends)}
@@ -287,11 +352,11 @@
               </g>
             {/each}
             {#each stream.measures as measure, m}
-              {@const U = CELL * measure.unit}
+              {@const U = L * measure.unit}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <g class="sheet-measure" class:seekable={!!onseek} class:section={!!measure.section} data-measure={measure.number} data-index={measure.index} data-plays={measure.plays.join(' ')}
-                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)}>
-                <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * CELL} {height} />
+                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={transposed}>
+                <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                 {#if playhead && measure.plays.includes(playhead.measure)}
                   <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"
                     width={U} {height} />
@@ -306,7 +371,7 @@
                   </g>
                 {/if}
                 {#if measure.repeat?.end}
-                  {@const w = widthOf(measure) * CELL}
+                  {@const w = widthOf(measure) * L}
                   <g class="repeat-sign" data-repeat="end">
                     <circle cx={w - 10} cy={height / 2 - ROW / 4} r="2" /><circle cx={w - 10} cy={height / 2 + ROW / 4} r="2" />
                     <line x1={w - 6} x2={w - 6} y1="0" y2={height} />
@@ -318,37 +383,43 @@
                   {@const y = spot.y}
                   {#if !note.tied}
                     {@const x = (note.frame + note.step / 2) * U}
-                    {#if !note.skip}<text class="sheet-note" class:grace={note.grace} data-midi={note.midi} style:fill={octaveLineColor(note.octave)} {x} {y}>{note.digit}</text>{/if}
+                    {#if !note.skip}<text class="sheet-note" class:grace={note.grace} data-midi={note.midi} style:fill={octaveLineColor(note.octave)} {...at(x, y)}>{note.digit}</text>{/if}
                     {#if articulations && (note.art.length || note.grace)}
                       {@const marks = [...(note.grace ? ['grace'] : []), ...note.art.filter((a) => a !== 'arpeggio')]}
-                      {@const size = Math.min(CELL * .85, MOD * .85)}
+                      {@const size = transposed ? Math.min(L, MOD) * .85 : Math.min(CELL * .85, MOD * .85)}
                       {@const my = spot.modY}
                       <g class="articulations" class:skip={note.skip} data-art={note.skip ? 'skip' : [...(note.grace ? ['grace'] : []), ...note.art].join(' ')}
                         style:stroke={octaveLineColor(note.octave)} style:fill={octaveLineColor(note.octave)}>
                         {#each marks as art, i}
-                          {@const ax = x + (i - (marks.length - 1) / 2) * size * 1.15}
+                          <!-- Each mark is drawn upright around (ax, ay): side by side along the stream. -->
+                          {@const d = (i - (marks.length - 1) / 2) * size * 1.15}
+                          {@const ax = transposed ? 0 : d}
+                          {@const ay = transposed ? d : 0}
+                          <g transform={glyphAt(x, my)}>
                           {#if art === 'staccato'}
-                            <circle class="art-staccato" cx={ax} cy={my} r={size * .12} />
+                            <circle class="art-staccato" cx={ax} cy={ay} r={size * .12} />
                           {:else if art === 'tenuto'}
-                            <line class="art-tenuto" x1={ax - size / 2} x2={ax + size / 2} y1={my} y2={my} />
+                            <line class="art-tenuto" x1={ax - size / 2} x2={ax + size / 2} y1={ay} y2={ay} />
                           {:else if art === 'accent'}
-                            <polyline class="art-accent" fill="none" points={`${ax - size / 2},${my - size / 3} ${ax + size / 2},${my} ${ax - size / 2},${my + size / 3}`} />
+                            <polyline class="art-accent" fill="none" points={`${ax - size / 2},${ay - size / 3} ${ax + size / 2},${ay} ${ax - size / 2},${ay + size / 3}`} />
                           {:else if art === 'fermata'}
-                            <path class="art-fermata" fill="none" d={`M ${ax - size / 2} ${my + size / 4} A ${size / 2} ${size / 2} 0 0 1 ${ax + size / 2} ${my + size / 4}`} />
-                            <circle cx={ax} cy={my + size / 6} r={size * .1} />
+                            <path class="art-fermata" fill="none" d={`M ${ax - size / 2} ${ay + size / 4} A ${size / 2} ${size / 2} 0 0 1 ${ax + size / 2} ${ay + size / 4}`} />
+                            <circle cx={ax} cy={ay + size / 6} r={size * .1} />
                           {:else if art === 'trill'}
-                            <text class="art-trill" x={ax} y={my} font-size={size * 1.1}>tr</text>
+                            <text class="art-trill" x={ax} y={ay} font-size={size * 1.1}>tr</text>
                           {:else if art === 'grace'}
                             <!-- Squished cross: a grace note takes (almost) no time. -->
-                            <path class="art-grace" fill="none" d={`M ${ax - size / 2} ${my - size / 5} L ${ax + size / 2} ${my + size / 5} M ${ax - size / 2} ${my + size / 5} L ${ax + size / 2} ${my - size / 5}`} />
+                            <path class="art-grace" fill="none" d={`M ${ax - size / 2} ${ay - size / 5} L ${ax + size / 2} ${ay + size / 5} M ${ax - size / 2} ${ay + size / 5} L ${ax + size / 2} ${ay - size / 5}`} />
                           {/if}
+                          </g>
                         {/each}
                         {#if note.art.includes('arpeggio')}
-                          <!-- A rolled chord gets its own column just before the chord. -->
-                          {@const ax = x - CELL}
-                          {@const h = ROW / 2 - 1}
-                          <path class="art-arpeggio" fill="none"
-                            d={`M ${ax} ${y - h} q ${CELL * .15} ${h / 4} 0 ${h / 2} q ${-CELL * .15} ${h / 4} 0 ${h / 2} q ${CELL * .15} ${h / 4} 0 ${h / 2} q ${-CELL * .15} ${h / 4} 0 ${h / 2}`} />
+                          <!-- A rolled chord gets its own column just before the chord; transposed, the wiggle
+                               runs down the lane beside the stream instead. -->
+                          {@const h = (transposed ? L : ROW) / 2 - 1}
+                          {@const [ax, ay] = transposed ? [0, -h] : [x - CELL, y - h]}
+                          <path class="art-arpeggio" fill="none" transform={transposed ? glyphAt(x, flip(-LANE / 2, height)) : undefined}
+                            d={`M ${ax} ${ay} q ${CELL * .15} ${h / 4} 0 ${h / 2} q ${-CELL * .15} ${h / 4} 0 ${h / 2} q ${CELL * .15} ${h / 4} 0 ${h / 2} q ${-CELL * .15} ${h / 4} 0 ${h / 2}`} />
                         {/if}
                       </g>
                     {/if}
@@ -357,11 +428,12 @@
                   {#each { length: Math.round(note.frames / note.step) - (note.tied ? 0 : 1) } as _, i}
                     {@const x0 = (note.frame + ((note.tied ? 0 : 1) + i) * note.step) * U}
                     {@const w = note.step * U}
-                    <Hold symbol={holdSymbol} {x0} {w} {y} cell={CELL} color={octaveLineColor(note.octave)} digit={note.digit} />
+                    <Hold symbol={holdSymbol} {x0} {w} {y} cell={L} upright={transposed} color={octaveLineColor(note.octave)} digit={note.digit} />
                   {/each}
                 {/each}
               </g>
             {/each}
+            </g>
           </svg>
           {/each}
           </div>
@@ -445,6 +517,23 @@
     line-height: var(--min-box);
   }
   .section-stack.inverted { top: auto; bottom: 0; }
+  .section-stack.transposed { flex-direction: row; gap: .1em; line-height: 1; }
+  .section-stack.transposed.inverted { bottom: auto; right: 0; }
+  /* Transposed: the stream runs down the page. Markings, pedal and hands sit side by side;
+     separate hands put the left hand left of the right hand, with the thick bar on the origin side. */
+  .sheet-streams.transposed { width: fit-content; }
+  .sheet-stream-box.transposed { display: flex; flex-direction: row; align-items: flex-start; gap: calc(var(--min-box) / 8); width: fit-content; }
+  .sheet-stream-box.transposed .sheet-hands { flex-direction: row; }
+  .sheet-stream-box.transposed .sheet-pedal { flex: none; }
+  .sheet-stream-box.hands.transposed .sheet-hands {
+    border-top: 0; padding-top: 0; border-bottom: 0; padding-bottom: 0;
+    border-left: calc(var(--min-box) / 8) solid var(--primary); padding-left: calc(var(--min-box) / 8);
+  }
+  .sheet-stream-box.hands.transposed.inverted .sheet-hands {
+    border-left: 0; padding-left: 0;
+    border-right: calc(var(--min-box) / 8) solid var(--primary); padding-right: calc(var(--min-box) / 8);
+  }
+  .sheet-stream-box.transposed .pick-start { left: 0; }
   .octave-glyph line { stroke-linecap: round; }
   .repeat-sign line { stroke: var(--primary); stroke-width: 1.5; }
   .repeat-sign .repeat-thick { stroke-width: 4; }

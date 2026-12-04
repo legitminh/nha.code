@@ -268,3 +268,28 @@ test('the project menu imports MIDI, MusicXML and .mxl scores into the editor', 
   await page.keyboard.press('p');
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-playing', 'true');
 });
+
+test('transposed, the editor runs down the page: Up and Down step frames, Left and Right step notes', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('nhacode:sheet:transposed', 'true'));
+  await page.reload();
+  await openEditor(page);
+  await expect(page.locator('.editor-streams')).toHaveAttribute('data-transposed', 'true');
+  await type(page, '3', 'Enter', '5', '7');
+  const cursor = page.locator('.editor-cursor');
+  await expect(cursor).toHaveAttribute('data-cell', '1');
+  // 5 is written below 3 (the next frame), 7 right of 5 (higher in the frame).
+  const at = (digit: string) => page.locator('.editor-stream .sheet-note', { hasText: digit }).boundingBox();
+  const [three, five, seven] = [await at('3'), await at('5'), await at('7')];
+  expect(five!.y).toBeGreaterThan(three!.y);
+  expect(Math.abs(seven!.y - five!.y)).toBeLessThan(2);
+  expect(seven!.x).toBeGreaterThan(five!.x);
+  // Left goes to the lower note of the frame (the 7, from the slot above it); Up to the previous frame.
+  await expect(cursor).toHaveAttribute('data-line', '2');
+  await type(page, 'ArrowLeft');
+  await expect(cursor).toHaveAttribute('data-line', '1');
+  await type(page, 'ArrowUp');
+  await expect(cursor).toHaveAttribute('data-cell', '0');
+  await type(page, 'ArrowDown');
+  await expect(cursor).toHaveAttribute('data-cell', '1');
+});

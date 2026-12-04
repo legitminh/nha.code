@@ -9,7 +9,7 @@
   import { HOLD_NAMES, HOLD_SYMBOLS, type HoldSymbol } from './sheet/Hold.svelte';
 
   let { open = $bindable(false), transposed, instrumentId, range, margins, lineWidths,
-    ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
+    ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, sheetTransposed, onsheettransposed, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
     playback, onplayback, playbackInstrumentId, onplaybackinstrument, holdSymbol, onholdsymbol, persistentLines, onpersistentlines, onactivate }: {
     open?: boolean;
     /** Runs inside each completed press in Settings, which opens as an overlay page outside the app's own element. */
@@ -34,6 +34,9 @@
     onsimplifyoctaveline: (value: boolean) => void;
     inverted: boolean;
     oninverted: (value: boolean) => void;
+    /** The sheet (and editor, and PDF) runs down the page. */
+    sheetTransposed: boolean;
+    onsheettransposed: (value: boolean) => void;
     articulations: boolean;
     onarticulations: (value: boolean) => void;
     modifierPosition: 'above' | 'below';
@@ -82,6 +85,8 @@
     }
   }
   const onOff = (on: boolean) => (on ? 'on' : 'off');
+  /** Transposed, "above" and "below" the stream are its left and right. */
+  const SIDE = { above: 'left', below: 'right' } as const;
   // Menus are overlay pages moved to <body>, outside <main>, so presses in them report here to unlock mobile audio.
   const gesture = { on_pressed_up: (event: { cancelled: boolean }) => { if (!event.cancelled) onactivate?.(); } };
 </script>
@@ -133,11 +138,12 @@
           <Button on_close={() => onsimplifyoctaveline(!simplifyOctaveLine)}>simplify octave line: {onOff(simplifyOctaveLine)}</Button>
           <Button on_close={() => onpersistentlines(!persistentLines)}>persistent octave lines: {onOff(persistentLines)}</Button>
           <SubKeyframe label={`hold symbol: ${HOLD_NAMES[holdSymbol]}`} items={holdChoices} class="hold-select" />
+          <Button on_close={() => onsheettransposed(!sheetTransposed)}>transpose: {onOff(sheetTransposed)}</Button>
           <Button on_close={() => oninverted(!inverted)}>order: {inverted ? 'inverted' : 'normal'}</Button>
           <Button on_close={() => onarticulations(!articulations)}>articulations: {onOff(articulations)}</Button>
-          <Button on_close={() => onmodifiers(modifierPosition === 'above' ? 'below' : 'above')}>modifiers: {modifierPosition}</Button>
+          <Button on_close={() => onmodifiers(modifierPosition === 'above' ? 'below' : 'above')}>modifiers: {sheetTransposed ? SIDE[modifierPosition] : modifierPosition}</Button>
           <Button on_close={() => onautoscroll(!autoscroll)}>autoscroll: {onOff(autoscroll)}</Button>
-          <Button on_close={() => onpedal(pedalPosition === 'below' ? 'above' : 'below')}>pedal: {pedalPosition}</Button>
+          <Button on_close={() => onpedal(pedalPosition === 'below' ? 'above' : 'below')}>pedal: {sheetTransposed ? SIDE[pedalPosition] : pedalPosition}</Button>
           <Button on_close={() => onplayback(!playback)}>playback: {onOff(playback)}</Button>
           <SubKeyframe label={`playback instrument: ${playbackInstrument.name}`} items={playbackChoices} class="instrument-select" />
           <Button on_close={() => lockstep_scrolling.set(!lockstep_scrolling.enabled)}>lockstep scrolling: {onOff(lockstep_scrolling.enabled)}</Button>

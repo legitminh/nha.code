@@ -105,3 +105,30 @@ export function layoutPdf(lines: LineSize[], gap: number, settings: PdfSettings)
   if (page.length) pages.push(page);
   return { scale, fit, reduced, pages };
 }
+
+/**
+ * Transposed sheets are one stream running down the page: it is cut into pieces no longer than
+ * `page` (CSS px), each cut at the last of `cuts` (barlines) that fits; a measure longer than a
+ * page is cut inside it. Returns each piece as [start, end).
+ */
+export function sliceLine(length: number, cuts: number[], page: number): [number, number][] {
+  const EPS = 1e-6;
+  const sorted = [...new Set(cuts)].filter((cut) => cut > EPS && cut < length - EPS).sort((a, b) => a - b);
+  const pieces: [number, number][] = [];
+  let start = 0;
+  while (length - start > EPS) {
+    if (length - start <= page + EPS) { pieces.push([start, length]); break; }
+    const fits = sorted.filter((cut) => cut > start + EPS && cut <= start + page + EPS);
+    const end = fits.at(-1) ?? start + page;
+    pieces.push([start, end]);
+    start = end;
+  }
+  return pieces;
+}
+
+/** The scale a transposed sheet prints at: only its width has to fit, its length is cut into pages. */
+export function transposedScale(width: number, settings: PdfSettings): number {
+  const area = printable(settings.margins);
+  const fit = width ? area.width / (width * PX_MM) : Infinity;
+  return Math.min(settings.scale === null ? 1 : settings.scale / 100, fit);
+}

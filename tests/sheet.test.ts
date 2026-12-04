@@ -288,3 +288,41 @@ test('simplify octave line turns four lines in a row into a diamond, then two in
   assert.deepEqual(drawn(0), [5]);
   assert.deepEqual(drawn(1), [1]);
 });
+
+test('transposed: one system for the whole song, and a rolled chord gets no column of its own', async () => {
+  const { layoutSystems } = await import('../src/lib/sheet/layout.ts');
+  const chord = { number: '1', resolution: 4, notes: [
+    { at: 0, len: 1, midi: 60, art: ['arpeggio' as const] }, { at: 0, len: 1, midi: 64, art: ['arpeggio' as const] }] };
+  const measures = Array.from({ length: 30 }, (_, i) => ({ ...chord, number: String(i + 1) }));
+  const across = layoutSystems(measures, 8, false);
+  assert.ok(across.length > 1);
+  assert.equal(across[0].hands[0].stream.measures[0].frames, 5);
+  const down = layoutSystems(measures, 8, true, true);
+  assert.equal(down.length, 1);
+  assert.equal(down[0].hands.length, 2);
+  assert.equal(down[0].hands[0].stream.measures.length, 30);
+  assert.equal(down[0].hands[0].stream.measures[0].frames, 4);
+});
+
+test('transposed markings wrap to the room left and move to further columns when they would overlap', async () => {
+  const { layoutMarks, layoutSystems, wrapParts } = await import('../src/lib/sheet/layout.ts');
+  assert.deepEqual(wrapParts([{ kind: 'words', text: 'dolce cantando' }], 8),
+    [[{ kind: 'words', text: 'dolce' }], [{ kind: 'words', text: 'cantando' }]]);
+  // A word longer than the room is split; parts keep their kind on a shared line.
+  assert.deepEqual(wrapParts([{ kind: 'tempo', text: 'f=0.5' }, { kind: 'dynamic', text: 'p' }], 4),
+    [[{ kind: 'tempo', text: 'f=0.' }], [{ kind: 'tempo', text: '5' }, { kind: 'dynamic', text: ' p' }]]);
+  const measures = [
+    { number: '1', resolution: 4, f: 0.5, notes: [], marks: [
+      { at: 0, kind: 'words' as const, text: 'dolce cantando' },
+      { at: 1, kind: 'dynamic' as const, text: 'p' },
+      { at: 3, kind: 'wedge' as const, text: 'crescendo' }] },
+    { number: '2', resolution: 4, notes: [], marks: [{ at: 1, kind: 'wedge' as const, text: 'stop' }] },
+  ];
+  const [marks] = layoutMarks(layoutSystems(measures, 4, false, true), 8);
+  // "f=0.5 dolce cantando" wraps to three lines (cells 0-2), so p at cell 1 moves out a column;
+  // the hairpin starting at cell 3 fits back next to the stream.
+  assert.deepEqual(marks.texts.map((text) => [text.frame, text.row, text.lines!.length]), [[0, 0, 3], [1, 1, 1]]);
+  assert.deepEqual(marks.hairpins.map((pin) => [pin.from, pin.to, pin.row]), [[3, 6, 0]]);
+  assert.deepEqual(marks.columns, [8, 1]);
+  assert.equal(marks.rows, 2);
+});

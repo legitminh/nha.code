@@ -114,7 +114,7 @@ export function columnAt(measure: MeasureLayout, offset: number): number {
  * stream's columns: a column added for one hand's grace note or rolled chord is a skip in the other hand.
  * Vertical placement happens per stream, in `stackStream`.
  */
-export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'right', pickup = index === 0): MeasureLayout {
+export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'right', pickup = index === 0, rolledColumn = true): MeasureLayout {
   const measure = onGrid(source);
   const timeFrames = Math.max(1, Math.round(cellsOf(measure)));
   const missing = Math.max(0, Math.round(measure.resolution - cellsOf(measure)));
@@ -136,7 +136,8 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'r
   }
   const isRolled = (note: SongMeasure['notes'][number]) => !note.grace && !!note.art?.includes('arpeggio');
   const rolled = new Set(usable.filter(isRolled).map((note) => frameOf(note.at)));
-  for (const frame of rolled) pad[frame] += 1;
+  // Transposed, the arpeggio wiggle sits outside the stream, so a rolled chord needs no column.
+  if (rolledColumn) for (const frame of rolled) pad[frame] += 1;
   const columnOf: number[] = [];
   let column = pickup ? missing : 0;
   for (let f = 0; f < timeFrames; f++) {
@@ -158,7 +159,7 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'r
     const key = `${frame}:${handOf(note)}`;
     const position = seen.get(key) ?? 0;
     seen.set(key, position + 1);
-    graceColumn.set(note, columnOf[frame] - (rolled.has(frame) ? 1 : 0) - graceRuns.get(key)! + position);
+    graceColumn.set(note, columnOf[frame] - (rolledColumn && rolled.has(frame) ? 1 : 0) - graceRuns.get(key)! + position);
   }
 
   const reach = Array.from({ length: frames }, () => -1);
@@ -184,7 +185,7 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'r
 
   // Skips: extra columns this hand does not use (its own grace notes and rolled chords use theirs).
   const used = new Set(graceColumn.values());
-  for (const note of mine) if (isRolled(note)) used.add(columnOf[frameOf(note.at)] - 1);
+  if (rolledColumn) for (const note of mine) if (isRolled(note)) used.add(columnOf[frameOf(note.at)] - 1);
   for (let f = 0; f < timeFrames; f++) {
     for (let c = columnOf[f] - pad[f]; c < columnOf[f]; c++) {
       if (!used.has(c)) placed.push({ octave: 0, digit: '', frame: c, frames: 1, step: 1, tied: false, grace: true, skip: true, midi: -1, art: [] });
@@ -413,12 +414,12 @@ export type SystemLayout = { hands: { hand: Hand; stream: StreamLayout }[] };
 const NAVIGATION = /^\s*(d\.\s*c\.|d\.\s*s\.|da capo|dal segno|fine\b|to coda|al coda|coda\b)/i;
 
 /** Lays out one display item (a measure, or one hand of it, or a § measure). */
-function layoutItem(item: DisplayItem, hand?: 'left' | 'right'): MeasureLayout {
+function layoutItem(item: DisplayItem, hand?: 'left' | 'right', transposed = false): MeasureLayout {
   if (item.kind === 'section') {
     return { number: '§', index: item.index, plays: item.plays, section: sectionLabel(item.id), resolution: 1, frames: 1, unit: 1,
       columnOf: [0, 1], deleted: [], notes: [], reach: [-1], marks: [] };
   }
-  const layout = layoutMeasure(item.measure, item.index, hand, item.pickup);
+  const layout = layoutMeasure(item.measure, item.index, hand, item.pickup, !transposed);
   layout.plays = item.plays;
   layout.offsets = item.offsets;
   layout.song = item.measure;
@@ -448,14 +449,16 @@ function layoutItem(item: DisplayItem, hand?: 'left' | 'right'): MeasureLayout {
 /**
  * Lays out display items (see repeats.ts) as systems. With `separate`, each measure is laid
  * out once per hand (same columns, so a column is the same moment in both hands) and both
- * hands wrap at the same measures.
+ * hands wrap at the same measures. `transposed` (the stream runs down the page) never wraps:
+ * the whole song is one system, and rolled chords get no column of their own.
  */
-export function layoutItems(items: DisplayItem[], width: number, separate: boolean): SystemLayout[] {
+export function layoutItems(items: DisplayItem[], width: number, separate: boolean, transposed = false): SystemLayout[] {
+  if (transposed) width = Infinity;
   if (!separate) {
-    return layoutStreams(items.map((item) => layoutItem(item)), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
+    return layoutStreams(items.map((item) => layoutItem(item, undefined, transposed)), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
   }
-  const right = items.map((item) => layoutItem(item, 'right'));
-  const left = items.map((item) => layoutItem(item, 'left'));
+  const right = items.map((item) => layoutItem(item, 'right', transposed));
+  const left = items.map((item) => layoutItem(item, 'left', transposed));
   let index = 0;
   return layoutStreams(right, width).map((rightStream) => {
     const count = rightStream.measures.length;
@@ -466,17 +469,26 @@ export function layoutItems(items: DisplayItem[], width: number, separate: boole
 }
 
 /** Lays out a song's measures as written (no repeats), as systems; see layoutItems. */
-export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean): SystemLayout[] {
+export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean, transposed = false): SystemLayout[] {
   return layoutItems(measures.map((measure, index): DisplayItem => ({ kind: 'measure', measure, source: index, index, plays: [index],
-    pickup: index === 0, traditional: false, opens: [], closes: [] })), width, separate);
+    pickup: index === 0, traditional: false, opens: [], closes: [] })), width, separate, transposed);
 }
 
-export type MarkText = { frame: number; parts: { kind: MeasureMark['kind']; text: string }[]; row: number };
+export type MarkPart = { kind: MeasureMark['kind']; text: string };
+/**
+ * A marking text at a frame. `row` is its row above the stream, or transposed its column beside
+ * the stream (0 is next to it); transposed, `lines` is the text wrapped to fit, one display cell per line.
+ */
+export type MarkText = { frame: number; parts: MarkPart[]; row: number; lines?: MarkPart[][] };
 /** A traditional ending bracket ("1.", "2."…) over measures; `closed` drops a tick at its end (before a repeat). */
 export type Volta = { label: string; from: number; to: number; closed: boolean; row: number };
 export type Hairpin = { kind: 'crescendo' | 'diminuendo'; from: number; to: number; continued: boolean; open: boolean; row: number };
 /** Markings for one system, in display cells from the stream's start (see StreamLayout.x): texts plus hairpins (which may continue across systems). */
-export type SystemMarks = { texts: MarkText[]; hairpins: Hairpin[]; voltas: Volta[]; rows: number };
+export type SystemMarks = {
+  texts: MarkText[]; hairpins: Hairpin[]; voltas: Volta[]; rows: number;
+  /** Transposed: each column's width in characters (see layoutMarks). */
+  columns?: number[];
+};
 
 /** Frames a marking text covers: one monospace glyph is about one frame (half a min-box) wide. */
 export const textFrames = (text: MarkText) => text.parts.map((part) => part.text).join(' ').length;
@@ -499,8 +511,69 @@ function stackRows(texts: MarkText[], hairpins: Hairpin[], voltas: Volta[] = [])
   return ends.length;
 }
 
-/** Places every system's markings; a hairpin left open at a line end continues on the next line. */
-export function layoutMarks(systems: SystemLayout[]): SystemMarks[] {
+/**
+ * Word-wraps a marking's parts into lines of at most `width` characters (a longer word is split).
+ * Each part keeps its kind, so dynamics stay bold on whatever line they land.
+ */
+export function wrapParts(parts: MarkPart[], width: number): MarkPart[][] {
+  width = Math.max(1, Math.floor(width));
+  const words: MarkPart[] = [];
+  for (const part of parts) {
+    for (const word of part.text.split(/\s+/).filter(Boolean)) {
+      for (let i = 0; i < word.length; i += width) words.push({ kind: part.kind, text: word.slice(i, i + width) });
+    }
+  }
+  const lines: MarkPart[][] = [];
+  let length = 0;
+  for (const word of words) {
+    const line = lines.at(-1);
+    if (line && length + 1 + word.text.length <= width) {
+      const last = line.at(-1)!;
+      if (last.kind === word.kind) last.text += ` ${word.text}`;
+      else line.push({ kind: word.kind, text: ` ${word.text}` });
+      length += 1 + word.text.length;
+    } else {
+      lines.push([{ ...word }]);
+      length = word.text.length;
+    }
+  }
+  return lines.length ? lines : [[{ kind: parts[0]?.kind ?? 'words', text: '' }]];
+}
+
+/** Characters of a wrapped line. */
+export const lineLength = (line: MarkPart[]) => line.reduce((sum, part) => sum + part.text.length, 0);
+
+/**
+ * Transposed: markings beside the stream, each taking the width it needs (texts wrap at `wrap`
+ * characters, one display cell per line). One that would run into an earlier one along the
+ * stream moves one column further out. Returns each column's width in characters.
+ */
+function stackColumns(texts: MarkText[], hairpins: Hairpin[], voltas: Volta[], wrap: number): number[] {
+  for (const text of texts) text.lines = wrapParts(text.parts, wrap);
+  const items = [
+    ...texts.map((text) => ({ item: text, from: text.frame, to: text.frame + text.lines!.length, width: Math.max(...text.lines!.map(lineLength)),
+      rank: text.parts[0].kind === 'section' ? 1 : 0 })),
+    ...hairpins.map((pin) => ({ item: pin, from: pin.from, to: Math.max(pin.to, pin.from + 1), width: 2, rank: 0 })),
+    ...voltas.map((volta) => ({ item: volta, from: volta.from, to: Math.max(volta.to, volta.from + 1), width: Math.max(2, volta.label.length + 1), rank: 0 })),
+  ].sort((a, b) => a.from - b.from || a.rank - b.rank);
+  const ends: number[] = [];
+  const widths: number[] = [];
+  for (const { item, from, to, width } of items) {
+    let column = ends.findIndex((end) => end <= from + 1e-9);
+    if (column < 0) column = ends.push(0) - 1;
+    ends[column] = to;
+    widths[column] = Math.max(widths[column] ?? 0, width);
+    item.row = column;
+  }
+  return widths;
+}
+
+/**
+ * Places every system's markings; a hairpin left open at a line end continues on the next line.
+ * With `wrap` (transposed), markings go in columns beside the stream instead of rows above it,
+ * texts wrapping at `wrap` characters (see stackColumns).
+ */
+export function layoutMarks(systems: SystemLayout[], wrap?: number): SystemMarks[] {
   let open: { kind: Hairpin['kind']; from: number; continued: boolean } | undefined;
   return systems.map((system) => {
     const stream = system.hands[0].stream;
@@ -538,6 +611,10 @@ export function layoutMarks(systems: SystemLayout[]): SystemMarks[] {
     }
     const width = stream.x[stream.frames];
     if (open) hairpins.push({ kind: open.kind, from: open.from, to: width, continued: open.continued, open: true, row: 0 });
+    if (wrap !== undefined) {
+      const columns = stackColumns(texts, hairpins, voltas, wrap);
+      return { texts, hairpins, voltas, rows: columns.length, columns };
+    }
     // Keep text inside the line: a marking near the right edge slides left to fit.
     for (const text of texts) text.frame = Math.max(0, Math.min(text.frame, width - textFrames(text)));
     return { texts, hairpins, voltas, rows: stackRows(texts, hairpins, voltas) };
