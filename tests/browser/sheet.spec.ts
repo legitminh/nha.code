@@ -836,6 +836,16 @@ test('paging sideways never leaves a folded stream segment cut off at the start 
   };
   const forward = page.locator('section[aria-label="Sheet"] [data-keyflow-scroll-controls]').getByRole('button', { name: /→$/ });
   const back = page.locator('section[aria-label="Sheet"] [data-keyflow-scroll-controls]').getByRole('button', { name: /←$/ });
+  // Segments the view cuts off show at half opacity (Keyflow's must_view default); whole ones at full.
+  await expect.poll(() => viewport.evaluate((node) => {
+    const view = node.getBoundingClientRect();
+    return [...node.querySelectorAll('.sheet-stream-box')].map((box) => {
+      const r = box.getBoundingClientRect(), opacity = getComputedStyle(box).opacity;
+      const cut = r.left < view.right - 1 && r.right > view.right + 1;
+      const whole = r.left >= view.left - 1 && r.right <= view.right + 1;
+      return cut ? opacity === '0.5' : whole ? opacity === '1' : true;
+    }).every(Boolean);
+  })).toBe(true);
   // A segment cut off at the end of the view starts the next page: none is ever cut at its start.
   for (let i = 0; i < 3; i++) {
     const before = (await cuts()).scroll;

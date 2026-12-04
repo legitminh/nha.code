@@ -245,7 +245,9 @@ The sheet has no stave; it only shows which key is pressed when:
   also taller than the view. It applies to the editor too. The PDF pages the same way: an
   unfolded stream runs across page after page. Paging (lockstep or the → ← ↓ ↑ controls) never
   leaves a stream segment cut off: one that the view cuts starts the next page, in either
-  direction, as long as it fits in the view.
+  direction, as long as it fits in the view. A segment the view cuts off shows at half opacity (Keyflow's
+  must_view default), a hint of which one paging anchors next; it fades in with the page turn,
+  reaching full opacity as it settles at the start of the view.
 - **Sheet pane → Origin line / Octave lines** are number fields for the origin line and octave line
   stroke widths, in min-box units (0.01–0.25; defaults 0.06 and 0.03).
 - The sheet sits in Keyflow's `Document`. **Sheet pane → Lockstep scrolling** switches
@@ -456,11 +458,12 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.24.0**, latest release verified on 2026-12-04, from upstream revision
-`e160df0` (archive SHA-256 `7769518e2a982193ee35471095e02df07378936192dce07edfaa7bc19975ecf8`).
+Version **0.25.0**, latest release verified on 2026-12-04, from upstream revision
+`fbe82bf` (archive SHA-256 `efa7af921ae7224fa256e6fc6cb8f28b849937238a27a588853917b8887abadf`).
 0.22.0 added horizontal scrolling (`Document direction="horizontal"`), which the sheet uses;
 0.23.0 gives every viewport its own scroll tracker, so the sheet and the editor scroll apart;
-0.24.0 adds `page_windows` and offscreen cameras, which the PDF export pages with.
+0.24.0 adds `page_windows` and offscreen cameras, which the PDF export pages with;
+0.25.0 dims a stream segment the view cuts off to 50%, fading it in as paging anchors it.
 Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with
