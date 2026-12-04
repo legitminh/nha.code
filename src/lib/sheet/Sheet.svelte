@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Hold, { type HoldSymbol } from './Hold.svelte';
   import SideMarks from './SideMarks.svelte';
-  import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view } from '@legitminh/keyflow';
+  import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view, type ScrollCamera } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
   import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout, type TextDirection } from './layout';
   import type { Song } from './types';
@@ -13,7 +14,7 @@
   import type { Position } from './timeline';
 
   let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, transposed = false, fold = true, textDirection = 'parallel', articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
-    onseek, onsong }: {
+    onseek, onsong, camera, print = false, onlayout }: {
     songId: string; lineWidths: LineWidths; separateHands?: boolean; inverted?: boolean;
     /**
      * Transposed: the stream runs down the page (time goes down, octaves rise to the right) and
@@ -54,6 +55,15 @@
     onseek?: (measure: number) => void;
     /** Called with the song as played: its measures in play order, repeats written out. */
     onsong?: (song: Song | undefined) => void;
+    /** The scroll tracker of the sheet's Keyflow Document (its own when omitted). */
+    camera?: ScrollCamera;
+    /**
+     * A print copy (the PDF): the sheet lays out for the box it is given, the paper inside its
+     * margins, and its viewport is paged into the PDF's pages. No paging keys, nothing interactive.
+     */
+    print?: boolean;
+    /** Called with the sheet's element whenever its layout settles. */
+    onlayout?: (root: HTMLElement) => void;
   } = $props();
 
   // Sizes follow Keyflow's min-box: a row is one box tall, a time frame is half a box
@@ -192,15 +202,25 @@
     return stream.measures.map((measure) => { const start = x; x += widthOf(measure) * L; return start; });
   }
 
+  // Report each settled layout (after the DOM updates and the next frame lays it out).
+  let screen = $state<HTMLElement>();
+  $effect(() => {
+    void systems; void marks; void width; void viewHeight;
+    const root = screen;
+    if (!song || !root || !onlayout) return;
+    let frame = 0;
+    void tick().then(() => { frame = requestAnimationFrame(() => onlayout(root)); });
+    return () => cancelAnimationFrame(frame);
+  });
   /** A stream's length in px (its width, or transposed its height). */
   const streamWidth = (stream: StreamLayout) => stream.x[stream.frames] * L;
 </script>
 
-<section class="sheet-screen" aria-label="Sheet">
+<section class="sheet-screen" aria-label={print ? 'Sheet to print' : 'Sheet'} bind:this={screen}>
   <div class="sheet-scroll" bind:clientWidth={width} bind:clientHeight={viewHeight}>
     <!-- Keyflow's Document: native scrolling, or lockstep paging when that setting is on. It scrolls
          sideways along an unfolded stream and across folded transposed columns, otherwise down. -->
-    <Document direction={across ? 'horizontal' : 'vertical'}>
+    <Document direction={across ? 'horizontal' : 'vertical'} {camera} scrollKeys={print ? false : {}}>
     {#if error}
       <p role="alert">{error}</p>
     {:else if song}
@@ -217,9 +237,9 @@
           {@const top = system.hands[0].stream}
           {@const marked = marks[index]}
           {@const length = streamWidth(top)}
-          <!-- One system: markings, then a stream or a mega stream of both hands. Paging never splits it
-               (transposed, the whole song is one system: paging never splits a measure instead). -->
-          <div class="sheet-stream-box" class:hands={system.hands.length > 1} class:inverted class:transposed data-system={index} use:pageWhole={!transposed}>
+          <!-- One system: markings, then a stream or a mega stream of both hands. Paging never splits a
+               folded line (unfolded, the whole song is one system: paging never splits a measure instead). -->
+          <div class="sheet-stream-box" class:hands={system.hands.length > 1} class:inverted class:transposed data-system={index} use:pageWhole={fold}>
           {#if transposed}
             {#if marked.texts.length || marked.hairpins.length || marked.voltas.length}
               <SideMarks marks={marked} {length} cell={CELL} line={L} row={ROW} mirrored={inverted} order={inverted ? 5 : 0} />
@@ -369,7 +389,7 @@
               {@const U = L * measure.unit}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <g class="sheet-measure" class:seekable={!!onseek} class:section={!!measure.section} data-measure={measure.number} data-index={measure.index} data-plays={measure.plays.join(' ')}
-                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={transposed && !fold}>
+                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={!fold}>
                 <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                 {#if playhead && measure.plays.includes(playhead.measure)}
                   <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"

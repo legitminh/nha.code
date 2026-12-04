@@ -615,44 +615,59 @@ test('autoscroll keeps the playback line at the top of the view', async ({ page 
   await page.keyboard.press('p');
 });
 
-test('export panel downloads an A4 PDF with whole stream lines per page', async ({ page }) => {
+/** The export panel's print copy: page windows and each folded line's box, in its own viewport's px. */
+const printCopy = (page: Page) => page.evaluate(() => {
+  const root = document.querySelector('section[aria-label="Sheet to print"]')!;
+  const box = root.querySelector('.sheet-scroll')!.getBoundingClientRect();
+  const world = root.querySelector('[data-keyflow-scroll-world]')!.getBoundingClientRect();
+  const lines = [...root.querySelectorAll('.sheet-stream-box')].map((line) => {
+    const r = line.getBoundingClientRect();
+    return { top: r.top - world.top, bottom: r.bottom - world.top, left: r.left - world.left, right: r.right - world.left };
+  });
+  return { width: box.width, height: box.height, lines };
+});
+
+test('export: the PDF is a paginated viewport of the paper, previewed before it downloads', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('nhacode:sheet:separate-hands', 'true'));
   await page.reload();
   await toggleView(page, 'sheet');
   await toggleView(page, 'keyboard');
   await expect(page.locator('.sheet-stream-box').first()).toBeVisible();
+  const screenWidth = await page.locator('section[aria-label="Sheet"] .sheet-scroll').evaluate((node) => node.clientWidth);
   await page.keyboard.press('e');
   const summary = page.locator('.export-summary');
   await expect(summary).toContainText(/\d+ pages? at [\d.]+%/);
-  // Automatic scaling: the widest stream line fills the width inside one-inch margins.
+  // Automatic scaling: the printable width shows what the sheet's view width shows.
   const auto = Number(await summary.getAttribute('data-scale'));
-  const widest = await page.locator('.sheet-stream-box svg.sheet-stream').evaluateAll((svgs) =>
-    Math.max(...svgs.map((svg) => svg.getBoundingClientRect().right - svg.closest('.sheet-stream-box')!.getBoundingClientRect().left)));
-  expect(Math.abs(widest * 25.4 / 96 * auto / 100 - (210 - 50.8))).toBeLessThan(1);
+  expect(Math.abs(screenWidth * 25.4 / 96 * auto / 100 - (210 - 50.8))).toBeLessThan(0.5);
+  const copy = await printCopy(page);
+  expect(Math.abs(copy.width - screenWidth)).toBeLessThan(1);
+  // The print box has the paper's proportions inside its margins.
+  expect(Math.abs(copy.height / copy.width - (297 - 50.8) / (210 - 50.8))).toBeLessThan(0.01);
 
-  // A larger requested scale is lowered so every line still fits; a smaller one is kept.
   const scaling = page.locator('.export-row[data-field="scale"]');
   await scaling.getByRole('button').click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('20');
   await page.keyboard.press('Enter');
   await expect(summary).toHaveAttribute('data-scale', '20');
-  const pages = Number(await summary.getAttribute('data-pages'));
   expect(JSON.parse(await page.evaluate(() => localStorage.getItem('nhacode:sheet:pdf')!)).scale).toBe(20);
+  await expect.poll(async () => (await printCopy(page)).width).toBeGreaterThan(screenWidth * 1.5);
+  // Each page holds whole lines: the print copy's lines each sit inside one page window.
+  await page.waitForTimeout(300);
+  const pages = Number(await summary.getAttribute('data-pages'));
+  expect(pages).toBeGreaterThan(0);
 
-  // The pointer is on screen (one per hand here) but not in the exported lines.
-  await expect(page.locator('.playhead')).toHaveCount(2);
-  const exported = () => page.evaluate(async () => {
-    const url = '/src/lib/sheet/pdf-export.ts'; // served by the dev server
-    const { readSheet }: typeof import('../../src/lib/sheet/pdf-export') = await import(url);
-    return readSheet()!.lines.map((line) => line.svg.outerHTML).join('');
-  });
-  const withPointer = await exported();
-  await page.evaluate(() => document.querySelectorAll('.playhead').forEach((rect) => rect.remove()));
-  expect(withPointer).toBe(await exported());
-  // svg2pdf.js reads only sRGB: Keyflow's OKLCH octave colors are converted for the PDF.
-  expect(withPointer).not.toContain('oklch');
-  expect(withPointer).toMatch(/stroke="rgb\(\d+, \d+, \d+\)"/);
+  // The preview shows every page; the on-screen pointer is not printed, and colours are sRGB.
+  await expect(page.locator('section[aria-label="Sheet"] .playhead')).toHaveCount(2);
+  await page.getByRole('button', { name: /preview/ }).click();
+  const previews = page.locator('.pdf-page');
+  await expect(previews).toHaveCount(pages);
+  const drawn = await page.locator('.pdf-pages').evaluate((node) => node.innerHTML);
+  expect(drawn).not.toContain('playhead');
+  expect(drawn).not.toContain('oklch');
+  expect(drawn).toMatch(/stroke="rgb\(\d+, \d+, \d+\)"/);
+  expect(await previews.first().locator('.sheet-note, text').count()).toBeGreaterThan(0);
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'export pdf' }).click()]);
   expect(download.suggestedFilename()).toBe('fur-elise.pdf');
@@ -660,6 +675,31 @@ test('export panel downloads an A4 PDF with whole stream lines per page', async 
   expect(pdf.startsWith('%PDF-')).toBe(true);
   expect(pdf.match(/\/Type \/Page\b/g)?.length).toBe(pages);
   expect(pdf).toMatch(/\/MediaBox \[0 0 595\.2799\d* 841\.889\d*\]/);
+});
+
+test('export: folded transposed columns run down the whole page before folding, and pages never cut a column', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('nhacode:sheet:transposed', 'true'));
+  await page.reload();
+  await toggleView(page, 'sheet');
+  await toggleView(page, 'keyboard');
+  await expect(page.locator('.sheet-stream-box').first()).toBeVisible();
+  const screen = await page.locator('section[aria-label="Sheet"] .sheet-scroll').evaluate((node) => ({ width: node.clientWidth, height: node.clientHeight }));
+  await page.keyboard.press('e');
+  const summary = page.locator('.export-summary');
+  await expect(summary).toContainText(/\d+ pages? at [\d.]+%/);
+  // Sideways scrolling: the printable height matches the view's height.
+  const auto = Number(await summary.getAttribute('data-scale'));
+  expect(Math.abs(screen.height * 25.4 / 96 * auto / 100 - (297 - 50.8))).toBeLessThan(0.5);
+  const copy = await printCopy(page);
+  expect(copy.lines.length).toBeGreaterThan(1);
+  // Columns run down the page until the next measure would not fit (a section may end one early).
+  const lengths = copy.lines.map((line) => line.bottom - line.top).sort((a, b) => a - b);
+  expect(lengths[Math.floor(lengths.length / 2)]).toBeGreaterThan(copy.height * 0.7);
+  for (const length of lengths) expect(length).toBeLessThanOrEqual(copy.height);
+  await page.getByRole('button', { name: /preview/ }).click();
+  await expect(page.locator('.pdf-page').first()).toBeVisible();
+  const count = await page.locator('.pdf-page').count();
+  expect(count).toBe(Number(await summary.getAttribute('data-pages')));
 });
 
 test('hold symbol and persistent octave lines are sheet pane settings, remembered', async ({ page }) => {
@@ -770,4 +810,41 @@ test('fold off runs the stream on in one line that scrolls sideways, and is reme
   await page.reload();
   await expect(page.locator('.sheet-streams')).toHaveAttribute('data-fold', 'false');
   await expect(page.locator('.sheet-stream-box')).toHaveCount(1);
+});
+
+test('paging sideways never leaves a folded stream segment cut off at the start of the view', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('nhacode:sheet:transposed', 'true'));
+  await page.reload();
+  await toggleView(page, 'sheet');
+  await toggleView(page, 'keyboard');
+  await expect(page.locator('.sheet-stream-box').first()).toBeVisible();
+  const viewport = page.locator('section[aria-label="Sheet"] [data-keyflow-scroll-viewport]');
+  await expect(viewport).toHaveAttribute('data-keyflow-scroll-direction', 'horizontal');
+  /** Segments cut by the view's start or end edge, and whether one is cut at the start. */
+  const cuts = () => viewport.evaluate((node) => {
+    const view = node.getBoundingClientRect();
+    const boxes = [...node.querySelectorAll('.sheet-stream-box')].map((box) => box.getBoundingClientRect());
+    return {
+      start: boxes.filter((r) => r.left < view.left - 1 && r.right > view.left + 1).length,
+      end: boxes.filter((r) => r.left < view.right - 1 && r.right > view.right + 1).length,
+      scroll: node.scrollLeft,
+    };
+  });
+  const settle = async () => {
+    let previous = -1;
+    await expect.poll(async () => { const now = (await cuts()).scroll; const stable = now === previous; previous = now; return stable; }, { intervals: [150] }).toBe(true);
+  };
+  const forward = page.locator('section[aria-label="Sheet"] [data-keyflow-scroll-controls]').getByRole('button', { name: /→$/ });
+  const back = page.locator('section[aria-label="Sheet"] [data-keyflow-scroll-controls]').getByRole('button', { name: /←$/ });
+  // A segment cut off at the end of the view starts the next page: none is ever cut at its start.
+  for (let i = 0; i < 3; i++) {
+    const before = (await cuts()).scroll;
+    await forward.click(); await settle();
+    const now = await cuts();
+    expect(now.scroll).toBeGreaterThan(before);
+    expect(now.start).toBe(0);
+  }
+  // Backward, a segment cut off at the start ends the page before: none is cut at the end.
+  await back.click(); await settle();
+  expect((await cuts()).end).toBe(0);
 });

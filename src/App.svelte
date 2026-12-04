@@ -408,7 +408,12 @@
         <SongMenu {songId} onselect={selectSong} />
         <MetronomeMenu settings={metronomeSettings} onchange={setMetronome} />
         <PlayButton playing={player.clicks} ontoggle={toggleMetronome} keys="n" name="metronome" class="metronome-toggle" />
-        <ExportMenu />
+        <ExportMenu>
+          {#snippet printSheet({ camera, onlayout })}
+            <Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} transposed={sheetTransposed} {fold} {textDirection} {articulations} {modifierPosition} {pedalPosition}
+              print {camera} {onlayout} />
+          {/snippet}
+        </ExportMenu>
       {/if}
       <!-- The editor's tools live here (moved in by the editor, which keeps their keys in its input frame). -->
       <div class="editor-tools" bind:this={editorTools} hidden={!(toolbar === 'pane' && active === 'editor')}></div>

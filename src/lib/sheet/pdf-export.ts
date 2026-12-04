@@ -1,11 +1,13 @@
 /**
- * PDF export of the sheet as drawn on screen: same text size, same line width (the lines
- * wrap where they wrap on screen), same theme colours. Each stream line is copied into one
- * standalone SVG, with every computed style written onto its elements, and drawn as vectors
- * with jsPDF + svg2pdf.js (loaded only when exporting).
+ * PDF export. The PDF is another paginated viewport: a print copy of the sheet (Sheet with
+ * `print`) lays out in a box the size of the paper inside its margins, and Keyflow cuts that
+ * viewport into pages (`page_windows`), never splitting a folded line or (unfolded) a measure.
+ * The copy is drawn into one standalone SVG, every computed style written onto its elements;
+ * each page is a window on it, drawn as vectors with jsPDF + svg2pdf.js (loaded only when
+ * exporting). The preview shows the same windows.
  */
-import { css_color_to_rgb } from '@legitminh/keyflow';
-import { A4, PX_MM, layoutPdf, printable, sliceLine, transposedScale, unfoldedScale, type LineSize, type PdfLayout, type PdfSettings } from './pdf-layout';
+import { css_color_to_rgb, type PageWindow } from '@legitminh/keyflow';
+import { A4, PX_MM, type PdfSettings } from './pdf-layout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Screen-only layers: hit areas, the playback/metronome pointer, measure pickers. */
@@ -15,10 +17,13 @@ const STYLES = [
   'stroke-dasharray', 'opacity', 'font-size', 'font-style', 'font-weight', 'text-anchor', 'dominant-baseline', 'visibility',
 ] as const;
 
-export interface SheetLine extends LineSize {
-  svg: SVGSVGElement;
-  /** Where measures start along the stream (px: down it, transposed, or across it), so pieces break at barlines. */
-  cuts?: number[];
+/** One page: a window on the sheet as an SVG, placed on A4 in millimetres. */
+export interface PrintPage { svg: SVGSVGElement; x: number; y: number; width: number; height: number }
+export interface PrintPlan {
+  pages: PrintPage[];
+  /** The page colour: the sheet's theme background. */
+  background: string;
+  title: string;
 }
 
 /** The PDF's built-in fonts: monospace text in Courier, serif (the trill's *tr*) in Times. */
@@ -93,45 +98,41 @@ function tagExtents(source: Element, clone: Element, origin: DOMRect) {
   });
 }
 
-/** One stream line (a `.sheet-stream-box`) as a standalone SVG in CSS pixels. */
-function lineSvg(box: HTMLElement, transposed = false, cut = false): SheetLine {
-  const origin = box.getBoundingClientRect();
-  const out = document.createElementNS(SVG_NS, 'svg');
-  let width = 0;
+/** One stream box's drawing appended to `out`, in px from `origin` (the scroll world). */
+function appendBox(box: HTMLElement, origin: DOMRect, out: SVGSVGElement) {
   const parts = [...box.querySelectorAll('svg')].filter((svg) => !svg.parentElement?.closest('svg'));
   for (const part of parts) {
     const r = part.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     const clone = part.cloneNode(true) as SVGSVGElement;
-    if (cut) tagExtents(part, clone, origin);
+    tagExtents(part, clone, origin);
     // Drop screen-only layers before inlining, which strips the classes that find them.
     const skipped = clone.querySelectorAll(SKIP);
     inlineStyles(part, clone);
     skipped.forEach((element) => element.remove());
-    clone.setAttribute('x', String(r.left - origin.left));
-    clone.setAttribute('y', String(r.top - origin.top));
-    clone.setAttribute('width', String(r.width));
-    clone.setAttribute('height', String(r.height));
+    for (const [name, value] of [['x', r.left - origin.left], ['y', r.top - origin.top], ['width', r.width], ['height', r.height]] as const) {
+      clone.setAttribute(name, String(value));
+    }
     clone.setAttribute('overflow', 'visible');
     resolvePercents(clone, r.width, r.height);
     baselineToAlphabetic(clone);
     out.append(clone);
-    width = Math.max(width, r.right - origin.left);
   }
   // The thick bar between the left and right streams is a CSS border on the hands box.
   for (const hands of box.querySelectorAll<HTMLElement>('.sheet-hands')) {
     const r = hands.getBoundingClientRect();
     const style = getComputedStyle(hands);
-    const top = parseFloat(style.borderTopWidth);
-    const bottom = parseFloat(style.borderBottomWidth);
-    if (top) out.append(rect(r.left - origin.left, r.top - origin.top, r.width, top, style.borderTopColor));
-    if (bottom) out.append(rect(r.left - origin.left, r.bottom - origin.top - bottom, r.width, bottom, style.borderBottomColor));
+    const [x, y] = [r.left - origin.left, r.top - origin.top];
+    const top = parseFloat(style.borderTopWidth), bottom = parseFloat(style.borderBottomWidth);
+    const left = parseFloat(style.borderLeftWidth), right = parseFloat(style.borderRightWidth);
     // Transposed, the bar runs down the origin side of the hands.
-    const left = parseFloat(style.borderLeftWidth);
-    const right = parseFloat(style.borderRightWidth);
-    if (left) out.append(rect(r.left - origin.left, r.top - origin.top, left, r.height, style.borderLeftColor));
-    if (right) out.append(rect(r.right - origin.left - right, r.top - origin.top, right, r.height, style.borderRightColor));
-    width = Math.max(width, r.right - origin.left);
+    const bars = [
+      top && rect(x, y, r.width, top, style.borderTopColor),
+      bottom && rect(x, y + r.height - bottom, r.width, bottom, style.borderBottomColor),
+      left && rect(x, y, left, r.height, style.borderLeftColor),
+      right && rect(x + r.width - right, y, right, r.height, style.borderRightColor),
+    ];
+    for (const bar of bars) if (bar) { tag(bar, x, y, r.width, r.height); out.append(bar); }
   }
   // § measures stack § over the section id in HTML; each glyph becomes centred SVG text.
   for (const span of box.querySelectorAll<HTMLElement>('.section-stack > span')) {
@@ -143,32 +144,24 @@ function lineSvg(box: HTMLElement, transposed = false, cut = false): SheetLine {
       'font-size': style.fontSize, 'font-family': pdfFont(style.fontFamily), 'text-anchor': 'middle', 'dominant-baseline': 'central',
     })) text.setAttribute(name, String(value));
     text.textContent = span.textContent;
+    tag(text, r.left - origin.left, r.top - origin.top, r.width, r.height);
     out.append(text);
   }
-  baselineToAlphabetic(out);
-  const height = origin.height;
-  out.setAttribute('xmlns', SVG_NS);
-  out.setAttribute('width', String(width));
-  out.setAttribute('height', String(height));
-  out.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  const first = box.querySelector('.sheet-stream');
-  const cuts = !first ? [] : [...first.querySelectorAll('.sheet-measure')].map((measure) => {
-    const r = measure.getBoundingClientRect();
-    return transposed ? r.top - origin.top : r.left - origin.left;
-  });
-  return { svg: out, width, height, cuts };
+}
+
+/** Marks a shape's extent (see tagExtents). */
+function tag(element: Element, x: number, y: number, width: number, height: number) {
+  for (const [name, value] of [['top', y], ['bottom', y + height], ['left', x], ['right', x + width]] as const) element.setAttribute(`data-${name}`, String(value));
 }
 
 let clipId = 0;
-/** The piece [from, to) of a line, down it (transposed) or across it, as its own SVG clipped to that window. */
-function sliceSvg(line: SheetLine, from: number, to: number, down: boolean): SheetLine {
-  const [x, y] = down ? [0, from] : [from, 0];
-  const [width, height] = down ? [line.width, to - from] : [to - from, line.height];
+/** The window (x, y, width, height) of a drawing as its own SVG, clipped to it, keeping only shapes that reach it. */
+function windowSvg(drawing: SVGSVGElement, x: number, y: number, width: number, height: number): SVGSVGElement {
   const out = document.createElementNS(SVG_NS, 'svg');
   for (const [name, value] of Object.entries({ xmlns: SVG_NS, width, height, viewBox: `${x} ${y} ${width} ${height}` })) {
     out.setAttribute(name, String(value));
   }
-  const id = `sheet-piece-${++clipId}`;
+  const id = `sheet-page-${++clipId}`;
   const clip = document.createElementNS(SVG_NS, 'clipPath');
   clip.setAttribute('id', id);
   clip.append(rect(x, y, width, height, 'black'));
@@ -176,79 +169,64 @@ function sliceSvg(line: SheetLine, from: number, to: number, down: boolean): She
   defs.append(clip);
   const group = document.createElementNS(SVG_NS, 'g');
   group.setAttribute('clip-path', `url(#${id})`);
-  for (const child of line.svg.childNodes) group.append(child.cloneNode(true));
-  // Keep only what reaches this piece (a page drawing the whole song would be huge).
-  const [near, far] = down ? ['data-top', 'data-bottom'] : ['data-left', 'data-right'];
-  for (const shape of group.querySelectorAll(`[${near}]`)) {
-    if (Number(shape.getAttribute(far)) < from - 1 || Number(shape.getAttribute(near)) > to + 1) shape.remove();
+  for (const child of drawing.childNodes) group.append(child.cloneNode(true));
+  // Keep only what reaches this page (every page drawing the whole song would be huge).
+  for (const shape of group.querySelectorAll('[data-top]')) {
+    const [top, bottom, left, right] = ['top', 'bottom', 'left', 'right'].map((side) => Number(shape.getAttribute(`data-${side}`)));
+    if (bottom < y - 1 || top > y + height + 1 || right < x - 1 || left > x + width + 1) shape.remove();
   }
+  // Drawings left with nothing to draw go too.
+  for (const part of [...group.querySelectorAll('svg')].reverse()) if (!part.querySelector('[data-top]')) part.remove();
   out.append(defs, group);
-  return { svg: out, width, height };
+  return out;
 }
 
 /**
- * The lines to print. Folded, the sheet's own lines (transposed: columns, placed left to right).
- * Unfolded, the sheet is one long line: it is cut at barlines into pieces as long as the page
- * allows (transposed: page-tall pieces; otherwise page-wide lines stacked down the page), at the
- * scale its other side allows.
+ * The PDF's pages: the print copy of the sheet under `root` (a Sheet with `print`, laid out in the
+ * printable box at `scale`), cut into `windows`, the pages of its Keyflow viewport.
  */
-function printLines(sheet: NonNullable<ReturnType<typeof readSheet>>, settings: PdfSettings): SheetLine[] {
-  const area = printable(settings.margins);
-  if (sheet.fold && sheet.transposed) {
-    // Folded columns print at the scale the widest allows; a column longer than the page (one
-    // measure longer than the view) is cut into page-tall pieces, which go on as more columns.
-    const scale = transposedScale(Math.max(0, ...sheet.lines.map((line) => line.width)), settings);
-    const room = area.height / (scale * PX_MM);
-    return sheet.lines.flatMap((line) => (line.height <= room ? [line]
-      : sliceLine(line.height, line.cuts ?? [], room).map(([from, to]) => sliceSvg(line, from, to, true))));
-  }
-  if (sheet.fold) return sheet.lines;
-  return sheet.lines.flatMap((line) => {
-    const down = sheet.transposed;
-    const room = down ? area.height / (transposedScale(line.width, settings) * PX_MM) : area.width / (unfoldedScale(line.height, settings) * PX_MM);
-    return sliceLine(down ? line.height : line.width, line.cuts ?? [], room).map(([from, to]) => sliceSvg(line, from, to, down));
-  });
-}
-
-/** Reads the rendered sheet: its stream lines, the gap between them, and the page colour. */
-export function readSheet(root: ParentNode = document) {
+export function printPages(root: HTMLElement, windows: PageWindow[], scale: number, settings: PdfSettings): PrintPlan | undefined {
+  const box = root.querySelector<HTMLElement>('.sheet-scroll');
+  const viewport = root.querySelector<HTMLElement>('[data-keyflow-scroll-viewport]');
+  const world = root.querySelector<HTMLElement>('[data-keyflow-scroll-world]');
   const streams = root.querySelector<HTMLElement>('.sheet-streams');
-  if (!streams) return undefined;
-  const transposed = streams.dataset.transposed === 'true';
-  const fold = streams.dataset.fold !== 'false';
-  const lines = [...streams.querySelectorAll<HTMLElement>(':scope > .sheet-stream-box')].map((box) => lineSvg(box, transposed, !fold || transposed));
-  const gap = parseFloat(getComputedStyle(streams).rowGap) || 0;
-  const screen = streams.closest('.sheet-screen') ?? streams;
-  const background = getComputedStyle(screen).backgroundColor;
-  return { lines, gap, background, title: streams.dataset.song ?? 'sheet', transposed, fold };
+  if (!box || !viewport || !world || !streams) return undefined;
+  const origin = world.getBoundingClientRect();
+  const drawing = document.createElementNS(SVG_NS, 'svg');
+  for (const line of streams.querySelectorAll<HTMLElement>(':scope > .sheet-stream-box')) appendBox(line, origin, drawing);
+  baselineToAlphabetic(drawing);
+  const sideways = viewport.dataset.keyflowScrollDirection === 'horizontal';
+  // The viewport's content box, in the drawing's coordinates at scroll 0 and on the printable box.
+  const view = viewport.getBoundingClientRect(), outer = box.getBoundingClientRect();
+  const left = view.left + viewport.clientLeft - origin.left - viewport.scrollLeft;
+  const top = view.top + viewport.clientTop - origin.top - viewport.scrollTop;
+  const k = scale * PX_MM;
+  const [x, y] = [settings.margins.left + (view.left + viewport.clientLeft - outer.left) * k, settings.margins.top + (view.top + viewport.clientTop - outer.top) * k];
+  // A page ends where the next one starts: a line that moved on whole is not also cut off here.
+  const pages = windows.map(({ start, end: last }, index) => {
+    const end = Math.min(last, windows[index + 1]?.start ?? last);
+    const [wx, wy] = sideways ? [left + start, top] : [left, top + start];
+    const [width, height] = sideways ? [end - start, viewport.clientHeight] : [viewport.clientWidth, end - start];
+    return { svg: windowSvg(drawing, wx, wy, width, height), x, y, width: width * k, height: height * k };
+  });
+  const background = getComputedStyle(root).backgroundColor;
+  return { pages, background, title: streams.dataset.song ?? 'sheet' };
 }
 
-/** Measures the rendered sheet and lays it out on pages, without drawing anything. */
-export function previewPdf(settings: PdfSettings): PdfLayout | undefined {
-  const sheet = readSheet();
-  return sheet && layoutPdf(printLines(sheet, settings), sheet.gap, settings, sheet.transposed && sheet.fold);
-}
-
-/** Builds the PDF of the rendered sheet and starts its download. */
-export async function exportPdf(settings: PdfSettings) {
-  const sheet = readSheet();
-  if (!sheet?.lines.length) throw new Error('There is no sheet to export.');
-  const lines = printLines(sheet, settings);
-  const layout = layoutPdf(lines, sheet.gap, settings, sheet.transposed && sheet.fold);
+/** Draws the pages into an A4 PDF and starts its download. */
+export async function exportPdf(plan: PrintPlan) {
+  if (!plan.pages.length) throw new Error('There is no sheet to export.');
   const [{ jsPDF }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  for (const [index, page] of layout.pages.entries()) {
+  for (const [index, page] of plan.pages.entries()) {
     if (index) doc.addPage('a4', 'portrait');
     // The page takes the sheet's theme background, so colours read as they do on screen.
-    const [r, g, b, a = 1] = (sheet.background.match(/[\d.]+/g) ?? []).map(Number);
+    const [r, g, b, a = 1] = (plan.background.match(/[\d.]+/g) ?? []).map(Number);
     if (a > 0 && Number.isFinite(b)) {
       doc.setFillColor(r, g, b);
       doc.rect(0, 0, A4.width, A4.height, 'F');
     }
-    for (const placed of page) {
-      await doc.svg(lines[placed.line].svg, { x: placed.x, y: placed.y, width: placed.width, height: placed.height });
-    }
+    await doc.svg(page.svg, { x: page.x, y: page.y, width: page.width, height: page.height });
   }
-  doc.save(`${sheet.title}.pdf`);
-  return layout;
+  doc.save(`${plan.title}.pdf`);
 }

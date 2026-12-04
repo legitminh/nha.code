@@ -96,15 +96,18 @@ The sheet's tools read, left to right: **◂ sheet** (Escape), **playback** (O),
 wraps whole items onto new rows rather than squeezing them, and its menus open below the last row.
 
 - **export** saves the sheet as a PDF (the only format for now) on A4 paper, drawn as
-  vectors with the sheet's current text size, line width (lines wrap where they wrap on
-  screen), settings and theme colours. Each stream line, both hands with its markings
-  and pedal, sits whole on one page: lines fill a page top to bottom and the next line
-  that would cross the bottom margin starts a new page. **Scaling** is a percentage of
-  the on-screen size; **Auto scaling** (default) prints at 100% unless the widest or
-  tallest line would not fit, and then uses the largest scale at which it does. A
-  requested scale is lowered the same way when a line would not fit. **Margins** are in
-  millimetres per side (default one inch, 25.4 mm). The panel shows the page count
-  and scale, and the settings are remembered.
+  vectors with the sheet's settings and theme colours. The PDF is another paginated viewport:
+  the paper inside its margins. An offscreen copy of the sheet lays out for that box as the
+  sheet does for the screen, so streams run along the page as far as it goes before they fold.
+  Keyflow then cuts that copy into pages the way paging through it would. A stream segment (a
+  folded line, or a measure of an unfolded stream) is never cut: one that would cross a page's
+  edge starts the next page. **Auto scaling** (default) matches the paper to the sheet on
+  screen across the way it scrolls. When the sheet scrolls down, the printable width shows
+  what the view's width shows; when it scrolls sideways, the printable height shows what the
+  view's height shows. **Scaling** sets a percentage of the on-screen size instead.
+  **Margins** are in millimetres per side (default one inch, 25.4 mm). The panel shows the
+  page count and scale. **Preview** shows every page as it will print, with **export pdf**
+  there. The settings are remembered.
 
 - **playback → Start playback from** puts a ▶ triangle (a Keyflow `ButtonPositional`)
   at the start of every measure in its own input frame: click one or type its
@@ -233,14 +236,16 @@ The sheet has no stave; it only shows which key is pressed when:
   a lane left of the origin line, so a rolled chord no longer needs a column of its own. The pedal
   lane goes left or right of the stream (**pedal: left/right**). Separate hands sit side by side,
   left hand on the left, under a thick bar on the origin side. **Order: inverted** mirrors all of
-  it left to right. In the PDF, folded columns go left to right across each page; an unfolded
-  stream is cut into pages at barlines and scaled only to fit the page's width.
+  it left to right. In the PDF, folded columns run down each page and go left to right across it;
+  an unfolded stream runs down page after page.
 - **sheet pane → fold** (on by default) wraps streams to the view, and the sheet scrolls across
   them: down the page, or sideways for transposed columns. Off, the whole song is one stream that
   runs on and scrolls along itself: sideways, or down when transposed. Sideways scrolling is
   Keyflow's horizontal `Document`. A vertical wheel scrolls sideways there unless the content is
-  also taller than the view. It applies to the editor too. The PDF prints an unfolded stream cut
-  into page-wide lines at barlines, scaled only to fit the page's height.
+  also taller than the view. It applies to the editor too. The PDF pages the same way: an
+  unfolded stream runs across page after page. Paging (lockstep or the → ← ↓ ↑ controls) never
+  leaves a stream segment cut off: one that the view cuts starts the next page, in either
+  direction, as long as it fits in the view.
 - **Sheet pane → Origin line / Octave lines** are number fields for the origin line and octave line
   stroke widths, in min-box units (0.01–0.25; defaults 0.06 and 0.03).
 - The sheet sits in Keyflow's `Document`. **Sheet pane → Lockstep scrolling** switches
@@ -451,10 +456,11 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.23.0**, latest release verified on 2026-12-04, from upstream revision
-`d81c7d3` (archive SHA-256 `bfade79b743060520a39cede9c3d92c400bc3e0d9f50185b2ad7f7189b25388e`).
+Version **0.24.0**, latest release verified on 2026-12-04, from upstream revision
+`e160df0` (archive SHA-256 `7769518e2a982193ee35471095e02df07378936192dce07edfaa7bc19975ecf8`).
 0.22.0 added horizontal scrolling (`Document direction="horizontal"`), which the sheet uses;
-0.23.0 gives every viewport its own scroll tracker, so the sheet and the editor scroll apart.
+0.23.0 gives every viewport its own scroll tracker, so the sheet and the editor scroll apart;
+0.24.0 adds `page_windows` and offscreen cameras, which the PDF export pages with.
 Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with
