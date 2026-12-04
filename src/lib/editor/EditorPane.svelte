@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, HorizontalSlider, InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { Button, Document, HorizontalSlider, InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
   import { untrack } from 'svelte';
   import type { InstrumentDefinition } from '../audio/types';
   import { Player } from '../sheet/player.svelte';
@@ -511,6 +511,10 @@
   </InputFrame>
 
   <div class="editor-scroll" bind:clientWidth={width} bind:clientHeight={viewHeight}>
+    <!-- Keyflow's Document, with its own scroll tracker: it scrolls apart from the sheet's. It runs
+         sideways like the sheet (along an unfolded stream, across folded transposed columns). Its
+         paging keys are off: the editor's own keys move the cursor, which scrolls into view. -->
+    <Document direction={transposed === fold ? 'horizontal' : 'vertical'} scrollKeys={false}>
     <div class="editor-streams" class:transposed class:columns={transposed && fold} data-fold={fold} data-measures={status.measures} data-transposed={transposed}>
       {#each view.systems as system, index}
         {@const top = system.hands[0].stream}
@@ -619,6 +623,7 @@
         </div>
       {/each}
     </div>
+    </Document>
   </div>
 </section>
 
@@ -646,7 +651,7 @@
   .editor-mode { font-weight: bold; min-width: 6ch; }
   .editor-mode[data-mode='normal'] { color: var(--tertiary); }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
-  .editor-scroll { flex: 1; min-height: 0; overflow: auto; padding: .5rem; }
+  .editor-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }
   .sheet-hands { display: flex; flex-direction: column; gap: calc(var(--min-box) / 4); width: fit-content; position: relative; }
   .sheet-stream-box.hands .sheet-hands { border-top: calc(var(--min-box) / 8) solid var(--primary); padding-top: calc(var(--min-box) / 8); }

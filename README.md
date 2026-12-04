@@ -451,9 +451,10 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.22.0**, latest release verified on 2026-12-04, from upstream revision
-`ee97793` (archive SHA-256 `215af896c769772ac2c384a7be43a252ea1d11c61810b072713bfa591f7ff49d`).
-0.22.0 adds horizontal scrolling (`Document direction="horizontal"`), which the sheet uses.
+Version **0.23.0**, latest release verified on 2026-12-04, from upstream revision
+`d81c7d3` (archive SHA-256 `bfade79b743060520a39cede9c3d92c400bc3e0d9f50185b2ad7f7189b25388e`).
+0.22.0 added horizontal scrolling (`Document direction="horizontal"`), which the sheet uses;
+0.23.0 gives every viewport its own scroll tracker, so the sheet and the editor scroll apart.
 Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with

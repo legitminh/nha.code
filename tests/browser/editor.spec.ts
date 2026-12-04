@@ -293,3 +293,18 @@ test('transposed, the editor runs down the page: Up and Down step frames, Left a
   await type(page, 'ArrowDown');
   await expect(cursor).toHaveAttribute('data-cell', '1');
 });
+
+test('the editor scrolls in its own Keyflow viewport, apart from the sheet', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('nhacode:view:sheet', 'true'));
+  await page.goto('/');
+  await openEditor(page, false);
+  const editor = page.locator('.editor-scroll [data-keyflow-scroll-viewport]');
+  const sheet = page.locator('.sheet-scroll [data-keyflow-scroll-viewport]');
+  await expect(editor).toHaveCount(1);
+  await expect(sheet).toHaveCount(1);
+  const box = (await sheet.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => sheet.evaluate((node) => node.scrollTop + node.scrollLeft)).toBeGreaterThan(0);
+  expect(await editor.evaluate((node) => node.scrollTop + node.scrollLeft)).toBe(0);
+});
