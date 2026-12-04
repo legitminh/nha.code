@@ -3,7 +3,7 @@
   import SideMarks from './SideMarks.svelte';
   import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
-  import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout } from './layout';
+  import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout, type TextDirection } from './layout';
   import type { Song } from './types';
   import { octaveLineColor } from '../colors';
 
@@ -12,7 +12,7 @@
 
   import type { Position } from './timeline';
 
-  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, transposed = false, articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
+  let { songId, lineWidths, separateHands = false, repeatMode = 'expand', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', inverted = false, transposed = false, fold = true, textDirection = 'parallel', articulations = true, modifierPosition = 'above', follow, pedalPosition = 'below', playhead, picking = false, onpick, oncancelpick,
     onseek, onsong }: {
     songId: string; lineWidths: LineWidths; separateHands?: boolean; inverted?: boolean;
     /**
@@ -21,6 +21,13 @@
      * arpeggio wiggle beside the stream on its origin side. Inverted mirrors it left to right.
      */
     transposed?: boolean;
+    /**
+     * Fold: the stream wraps into lines (transposed: columns, left to right) that fit the view and
+     * the sheet scrolls across the stream. Off: one stream that runs on, scrolled along it.
+     */
+    fold?: boolean;
+    /** Transposed: marking text runs along the stream, one upright character per cell (parallel), or across it, wrapping. */
+    textDirection?: TextDirection;
     /** How repeated sections are shown; playback always follows them. */
     repeatMode?: RepeatMode;
     /** Simplify octave line: in each column, four lines in a row past the origin become a diamond, then two become a V. */
@@ -60,7 +67,12 @@
   let song = $state<Song | undefined>();
   let error = $state('');
   let width = $state(0);
-  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), Math.max(1, Math.floor((width - 16) / CELL)), separateHands, transposed) : []);
+  let viewHeight = $state(0);
+  /** A folded stream's length in display cells: the view's width, or transposed its height. */
+  const foldAt = $derived(!fold ? Infinity : transposed ? Math.max(1, Math.floor((viewHeight - 24) / (ROW * .8))) : Math.max(1, Math.floor((width - 16) / CELL)));
+  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), foldAt, separateHands, transposed) : []);
+  /** The sheet scrolls sideways (Keyflow's horizontal Document): along an unfolded stream, or across folded transposed columns. */
+  const across = $derived(transposed === fold);
   // Transposed sizes: a display cell is T tall along the stream; a digit's slot is P wide across it.
   const T = $derived(transposed ? ROW * .8 : CELL);
   const P = $derived(transposed ? ROW * .6 : ROW);
@@ -76,7 +88,7 @@
     const streams = stackedSystems[0]?.reduce((sum, stacked) => sum + stacked.height + LANE + ROW / 4, 0) ?? 0;
     return Math.max(4, Math.floor((width - 16 - streams - (hasPedal ? PEDAL : 0) - ROW / 2) / CELL));
   });
-  const marks = $derived(layoutMarks(systems, wrap));
+  const marks = $derived(layoutMarks(systems, wrap, textDirection));
   const hasPedal = $derived(!!song?.measures.some((measure) => measure.pedals?.length));
   // Pedal marks come from the played measures (a measure's index is its played index).
   const played = $derived(song ? expandSong(song).song : undefined);
@@ -118,25 +130,25 @@
       .catch(() => { if (songId === id) error = 'Could not load this song.'; });
   });
 
-  // Autoscroll: when the followed cursor reaches another line, bring that line to the top.
-  // Transposed (one long stream), bring each measure it reaches to the top instead.
+  // Autoscroll: when the followed cursor reaches another line, bring that line to the top
+  // (transposed: to the left). Unfolded (one long stream), bring each measure it reaches to the start.
   let streamsBox = $state<HTMLElement>();
   let followed = -1;
   $effect(() => {
     const measure = follow?.measure;
     if (measure === undefined || !streamsBox) { followed = -1; return; }
     const found = streamsBox.querySelector<SVGGElement>(`.sheet-measure[data-plays~="${measure}"]`);
-    if (transposed) {
+    if (!fold) {
       if (!found || measure === followed) return;
       followed = measure;
-      found.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      found.scrollIntoView(transposed ? { block: 'start', inline: 'nearest', behavior: 'smooth' } : { block: 'nearest', inline: 'start', behavior: 'smooth' });
       return;
     }
     const line = found?.closest<HTMLElement>('.sheet-stream-box');
     const index = Number(line?.dataset.system ?? -1);
     if (!line || index === followed) return;
     followed = index;
-    line.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    line.scrollIntoView(transposed ? { block: 'nearest', inline: 'start', behavior: 'smooth' } : { block: 'start', behavior: 'smooth' });
   });
 
   // A note with modifiers gets an extra half row for them, above or below the digit
@@ -185,9 +197,10 @@
 </script>
 
 <section class="sheet-screen" aria-label="Sheet">
-  <div class="sheet-scroll" bind:clientWidth={width}>
-    <!-- Keyflow's Document: native scrolling, or lockstep paging when that setting is on. -->
-    <Document>
+  <div class="sheet-scroll" bind:clientWidth={width} bind:clientHeight={viewHeight}>
+    <!-- Keyflow's Document: native scrolling, or lockstep paging when that setting is on. It scrolls
+         sideways along an unfolded stream and across folded transposed columns, otherwise down. -->
+    <Document direction={across ? 'horizontal' : 'vertical'}>
     {#if error}
       <p role="alert">{error}</p>
     {:else if song}
@@ -198,7 +211,8 @@
           <StaticButton keys="escape" on_close={() => oncancelpick?.()}>Cancel</StaticButton>
         </div>
       {/if}
-      <div class="sheet-streams" class:transposed bind:this={streamsBox} data-song={song.id} data-transposed={transposed} aria-label={`${song.title}, ${song.composer}`}>
+      <div class="sheet-streams" class:transposed class:across bind:this={streamsBox} data-song={song.id} data-transposed={transposed} data-fold={fold}
+        aria-label={`${song.title}, ${song.composer}`}>
         {#each systems as system, index}
           {@const top = system.hands[0].stream}
           {@const marked = marks[index]}
@@ -355,7 +369,7 @@
               {@const U = L * measure.unit}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <g class="sheet-measure" class:seekable={!!onseek} class:section={!!measure.section} data-measure={measure.number} data-index={measure.index} data-plays={measure.plays.join(' ')}
-                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={transposed}>
+                transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={transposed && !fold}>
                 <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                 {#if playhead && measure.plays.includes(playhead.measure)}
                   <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"
@@ -522,6 +536,7 @@
   /* Transposed: the stream runs down the page. Markings, pedal and hands sit side by side;
      separate hands put the left hand left of the right hand, with the thick bar on the origin side. */
   .sheet-streams.transposed { width: fit-content; }
+  .sheet-streams.transposed.across { flex-direction: row; align-items: flex-start; gap: var(--min-box); padding-bottom: 0; }
   .sheet-stream-box.transposed { display: flex; flex-direction: row; align-items: flex-start; gap: calc(var(--min-box) / 8); width: fit-content; }
   .sheet-stream-box.transposed .sheet-hands { flex-direction: row; }
   .sheet-stream-box.transposed .sheet-pedal { flex: none; }

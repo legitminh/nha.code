@@ -34,10 +34,26 @@
   const outerEdge = (column: number) => (mirrored ? lefts[column] + widths[column] : lefts[column]);
   /** Toward the stream from x by d. */
   const inward = (x: number, d: number) => (mirrored ? x - d : x + d);
+  /** Parallel text: a marking's characters in order (parts joined by a space), each with its part's kind. */
+  const chars = (parts: SystemMarks['texts'][number]['parts']) =>
+    parts.flatMap((part, i) => [...(i ? ' ' : ''), ...part.text].map((char) => ({ char, kind: part.kind })));
+  const center = (column: number) => lefts[column] + widths[column] / 2;
 </script>
 
 <svg class="side-marks" width={total} height={length} viewBox={`0 0 ${total} ${length}`} style:order={order} role="img" aria-label="Markings"
-  data-columns={marks.columns?.length ?? 0}>
+  data-columns={marks.columns?.length ?? 0} data-direction={marks.parallel ? 'parallel' : 'perpendicular'}>
+  {#if marks.parallel}
+    <!-- Parallel: each character upright, one per display cell down its column. -->
+    {#each marks.texts as mark}
+      <g class="side-mark-text" data-row={mark.row} data-text={chars(mark.parts).map((c) => c.char).join('')}>
+        {#each chars(mark.parts) as { char, kind }, k}
+          {#if char !== ' '}
+            <text class="sheet-mark sheet-mark-part side-char" data-kind={kind} text-anchor="middle" x={center(mark.row)} y={(mark.frame + k + .5) * line}>{char}</text>
+          {/if}
+        {/each}
+      </g>
+    {/each}
+  {:else}
   {#each marks.texts as mark}
     {#each mark.lines ?? [mark.parts] as parts, k}
       <text class="sheet-mark" data-row={mark.row} data-line={k} text-anchor={mirrored ? 'start' : 'end'}
@@ -45,13 +61,20 @@
         >{#each parts as part}<tspan class="sheet-mark-part" data-kind={part.kind}>{part.text}</tspan>{/each}</text>
     {/each}
   {/each}
+  {/if}
   {#each marks.voltas as volta}
     {@const y1 = volta.from * line + 2}
     {@const y2 = volta.to * line - 3}
     {@const xi = inward(innerEdge(volta.row), -2)}
     {@const xo = inward(outerEdge(volta.row), 2)}
     <polyline class="volta" fill="none" points={`${xi},${y1} ${xo},${y1} ${xo},${y2}${volta.closed ? ` ${xi},${y2}` : ''}`} />
-    <text class="sheet-mark volta-label" text-anchor={mirrored ? 'end' : 'start'} x={inward(xo, cell / 3)} y={y1 + line * .6}>{volta.label}</text>
+    {#if marks.parallel}
+      {#each [...volta.label] as char, k}
+        <text class="sheet-mark volta-label" text-anchor="middle" x={center(volta.row)} y={y1 + (k + .6) * line * .7}>{char}</text>
+      {/each}
+    {:else}
+      <text class="sheet-mark volta-label" text-anchor={mirrored ? 'end' : 'start'} x={inward(xo, cell / 3)} y={y1 + line * .6}>{volta.label}</text>
+    {/if}
   {/each}
   {#each marks.hairpins as pin}
     {@const y1 = pin.from * line + line / 4}

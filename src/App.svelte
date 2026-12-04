@@ -1,5 +1,6 @@
 <script lang="ts">
   import { REPEAT_MODES, type RepeatMode } from './lib/sheet/repeats';
+  import { TEXT_DIRECTIONS, type TextDirection } from './lib/sheet/layout';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { Keyflow, KeyboardDisplay, StaticButton, SubKeyframe, interaction, type InteractionEvent } from '@legitminh/keyflow';
   import PianoKey from './lib/PianoKey.svelte';
@@ -87,6 +88,14 @@
   let inverted = $state(readPref('sheet:inverted', false, isBoolean));
   /** Sheet pane → transpose: the sheet, the editor and the PDF run down the page. */
   let sheetTransposed = $state(readPref('sheet:transposed', false, isBoolean));
+  /** Sheet pane → fold: streams wrap to the view (default), or run on and scroll along themselves. */
+  let fold = $state(readPref('sheet:fold', true, isBoolean));
+  function setFold(value: boolean) {
+    fold = value;
+    writePref('sheet:fold', value);
+  }
+  /** Transposed: marking text runs along the stream (parallel, default) or across it. */
+  let textDirection = $state<TextDirection>(readPref('sheet:text-direction', 'parallel', (value): value is TextDirection => TEXT_DIRECTIONS.includes(value as TextDirection)));
   let articulations = $state(readPref('sheet:articulations', true, isBoolean));
   let modifierPosition = $state(readPref('sheet:modifiers', 'above', (value): value is 'above' | 'below' => value === 'above' || value === 'below'));
   let autoscroll = $state(readPref('sheet:autoscroll', true, isBoolean));
@@ -303,6 +312,11 @@
     writePref('sheet:inverted', value);
   }
 
+  function setTextDirection(value: TextDirection) {
+    textDirection = value;
+    writePref('sheet:text-direction', value);
+  }
+
   function setSheetTransposed(value: boolean) {
     sheetTransposed = value;
     writePref('sheet:transposed', value);
@@ -364,7 +378,7 @@
           ontranspose={setTransposed} oninstrument={selectInstrument} onrange={selectRange}
           {margins} onmargin={setMargin} {lineWidths} online={setLineWidth}
           {keyBorder} onkeyborder={setKeyBorder} {separateHands} onseparatehands={setSeparateHands} {repeatMode} onrepeatmode={setRepeatMode} {simplifyOctaveLine} onsimplifyoctaveline={setSimplifyOctaveLine}
-          {inverted} oninverted={setInverted} {sheetTransposed} onsheettransposed={setSheetTransposed} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
+          {inverted} oninverted={setInverted} {sheetTransposed} onsheettransposed={setSheetTransposed} {textDirection} ontextdirection={setTextDirection} {fold} onfold={setFold} {articulations} onarticulations={setArticulations} {modifierPosition} onmodifiers={setModifierPosition}
           {autoscroll} onautoscroll={setAutoscroll} {pedalPosition} onpedal={setPedalPosition}
           {playback} onplayback={setPlayback} {playbackInstrumentId} onplaybackinstrument={setPlaybackInstrument}
           {holdSymbol} onholdsymbol={setHoldSymbol} {persistentLines} onpersistentlines={setPersistentLines} />
@@ -418,7 +432,7 @@
       {#if showEditor}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="editor-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('editor'); }}>
-          <EditorPane bind:this={editorPane} {lineWidths} {inverted} transposed={sheetTransposed} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
+          <EditorPane bind:this={editorPane} {lineWidths} {inverted} transposed={sheetTransposed} {fold} {textDirection} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
           toolsTarget={editorTools} onactivate={() => enter('editor')} onleave={editorLeft}
           instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
           onpreview={previewNote} /></div>
@@ -426,7 +440,7 @@
       {#if showSheet}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="sheet-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('sheet'); }}
-          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} transposed={sheetTransposed} {articulations} {modifierPosition} {pedalPosition}
+          onpointerdown={() => { if (toolbar !== 'pane' || active !== 'sheet') enter('sheet'); }}><Sheet {songId} {lineWidths} {separateHands} {repeatMode} {simplifyOctaveLine} {persistentLines} {holdSymbol} {inverted} transposed={sheetTransposed} {fold} {textDirection} {articulations} {modifierPosition} {pedalPosition}
           follow={autoscroll && player.playing ? player.position : undefined}
           playhead={pointer ? player.position : undefined} onseek={pointer ? (measure) => player.seek(measure) : undefined}
           {picking} onpick={pickStart} oncancelpick={() => { picking = false; }}

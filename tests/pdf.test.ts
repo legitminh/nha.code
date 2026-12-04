@@ -86,3 +86,12 @@ test('a transposed sheet is cut into page-long pieces at barlines', async () => 
   assert.equal(transposedScale(300, DEFAULT_PDF_SETTINGS), 1);
   assert.ok(Math.abs(transposedScale(1400, DEFAULT_PDF_SETTINGS) * 1400 * PX_MM - area.width) < 1e-9);
 });
+
+test('folded transposed columns are placed left to right, starting a new page when one would cross the right margin', async () => {
+  const { layoutPdf } = await import('../src/lib/sheet/pdf-layout.ts');
+  const columnWidth = (area.width / PX_MM) * 0.45;
+  const layout = layoutPdf([{ width: columnWidth, height: 300 }, { width: columnWidth, height: 300 }, { width: columnWidth, height: 300 }], 0, DEFAULT_PDF_SETTINGS, true);
+  assert.equal(layout.pages.length, 2);
+  assert.deepEqual(layout.pages[0].map((placed) => Math.round(placed.y)), [25, 25]);
+  assert.ok(layout.pages[0][1].x > layout.pages[0][0].x);
+});

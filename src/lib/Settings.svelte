@@ -2,6 +2,7 @@
   import { Button, KeypathToggle, NumberBox, SubKeyframe, ThemeToggle, interaction, lockstep_scrolling, min_box } from '@legitminh/keyflow';
   import { instruments } from './audio/instruments';
   import { parseOctaveRange } from './notes';
+  import type { TextDirection } from './sheet/layout';
   import { MARGIN_MAX, MARGIN_STEP, SIDES, type Margins, type Side } from './margins';
   import { KEY_BORDER_MAX, LINE_MAX, LINE_MIN, LINE_STEP, type LineWidths } from './sheet/lines';
   import BoxInput from './BoxInput.svelte';
@@ -9,7 +10,7 @@
   import { HOLD_NAMES, HOLD_SYMBOLS, type HoldSymbol } from './sheet/Hold.svelte';
 
   let { open = $bindable(false), transposed, instrumentId, range, margins, lineWidths,
-    ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, sheetTransposed, onsheettransposed, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
+    ontranspose, oninstrument, onrange, onmargin, online, keyBorder, onkeyborder, separateHands, onseparatehands, repeatMode, onrepeatmode, simplifyOctaveLine, onsimplifyoctaveline, inverted, oninverted, sheetTransposed, onsheettransposed, textDirection, ontextdirection, fold, onfold, articulations, onarticulations, modifierPosition, onmodifiers, autoscroll, onautoscroll, pedalPosition, onpedal,
     playback, onplayback, playbackInstrumentId, onplaybackinstrument, holdSymbol, onholdsymbol, persistentLines, onpersistentlines, onactivate }: {
     open?: boolean;
     /** Runs inside each completed press in Settings, which opens as an overlay page outside the app's own element. */
@@ -37,6 +38,12 @@
     /** The sheet (and editor, and PDF) runs down the page. */
     sheetTransposed: boolean;
     onsheettransposed: (value: boolean) => void;
+    /** Transposed: marking text along the stream or across it. */
+    textDirection: TextDirection;
+    ontextdirection: (value: TextDirection) => void;
+    /** Streams wrap to the view, or run on and scroll along themselves. */
+    fold: boolean;
+    onfold: (value: boolean) => void;
     articulations: boolean;
     onarticulations: (value: boolean) => void;
     modifierPosition: 'above' | 'below';
@@ -139,6 +146,10 @@
           <Button on_close={() => onpersistentlines(!persistentLines)}>persistent octave lines: {onOff(persistentLines)}</Button>
           <SubKeyframe label={`hold symbol: ${HOLD_NAMES[holdSymbol]}`} items={holdChoices} class="hold-select" />
           <Button on_close={() => onsheettransposed(!sheetTransposed)}>transpose: {onOff(sheetTransposed)}</Button>
+          <Button on_close={() => onfold(!fold)}>fold: {onOff(fold)}</Button>
+          {#if sheetTransposed}
+            <Button on_close={() => ontextdirection(textDirection === 'parallel' ? 'perpendicular' : 'parallel')}>text direction: {textDirection}</Button>
+          {/if}
           <Button on_close={() => oninverted(!inverted)}>order: {inverted ? 'inverted' : 'normal'}</Button>
           <Button on_close={() => onarticulations(!articulations)}>articulations: {onOff(articulations)}</Button>
           <Button on_close={() => onmodifiers(modifierPosition === 'above' ? 'below' : 'above')}>modifiers: {sheetTransposed ? SIDE[modifierPosition] : modifierPosition}</Button>

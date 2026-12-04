@@ -5,7 +5,7 @@
   import type { InstrumentDefinition } from '../audio/types';
   import { Player } from '../sheet/player.svelte';
   import { DEFAULT_METRONOME, Metronome } from '../sheet/metronome.svelte';
-  import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout } from '../sheet/layout';
+  import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout, type TextDirection } from '../sheet/layout';
   import type { LineWidths } from '../sheet/lines';
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
@@ -16,7 +16,7 @@
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
   import SideMarks from '../sheet/SideMarks.svelte';
 
-  let { lineWidths, inverted = false, transposed = false, simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
+  let { lineWidths, inverted = false, transposed = false, fold = true, textDirection = 'parallel', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
     lineWidths: LineWidths;
     /** The sheet's Order setting: the editor draws exactly like the sheet, and Up means visually up. */
     inverted?: boolean;
@@ -25,6 +25,10 @@
      * then step through time, Left and Right through the notes of a frame.
      */
     transposed?: boolean;
+    /** The sheet's fold setting: streams wrap to the view (transposed: into columns), or run on. */
+    fold?: boolean;
+    /** Transposed: marking text along the stream or across it (see the sheet). */
+    textDirection?: TextDirection;
     simplifyOctaveLine?: boolean;
     persistentLines?: boolean;
     holdSymbol?: HoldSymbol;
@@ -256,6 +260,7 @@
   /** Puts an upright digit at (x, y) of a stream's drawing, whatever its orientation. */
   const at = (x: number, y: number) => (transposed ? { x: 0, y: 0, transform: `translate(${x} ${y}) ${SWAP}` } : { x, y });
   let width = $state(0);
+  let viewHeight = $state(0);
 
   type View = {
     /** Live playing: where time is now (x in px within that measure). */
@@ -276,7 +281,8 @@
       shown.writeLive(guess.notes, pending);
     }
     const song = toSong(shown.project, 'editor', pending);
-    const columns = Math.max(4, Math.floor((width - 16) / CELL));
+    // A folded stream is as long as the view is wide (transposed: tall); unfolded, it runs on.
+    const columns = !fold ? Infinity : transposed ? Math.max(4, Math.floor((viewHeight - 24) / L)) : Math.max(4, Math.floor((width - 16) / CELL));
     const systems = layoutSystems(song.measures, columns, editor.project.dual, transposed);
     const { cursor } = editor;
     const handName = editor.project.dual ? cursor.hand : 'both';
@@ -326,7 +332,7 @@
     })));
     // Transposed, markings wrap to what the streams leave of the width (see the sheet).
     const across = stackedHands[0]?.reduce((sum, { stacked }) => sum + stacked.height + ROW / 4, 0) ?? 0;
-    const marks = layoutMarks(systems, transposed ? Math.max(4, Math.floor((width - 16 - across - ROW / 2) / CELL)) : undefined);
+    const marks = layoutMarks(systems, transposed ? Math.max(4, Math.floor((width - 16 - across - ROW / 2) / CELL)) : undefined, textDirection);
     return {
       systems: systems.map((system, s) => ({ marks: marks[s], hands: stackedHands[s] })),
       cursor: found,
@@ -350,7 +356,7 @@
   });
   let playheadRect = $state<SVGRectElement>();
   // Keep the playhead in view (its whole line, or transposed, the playhead itself).
-  $effect(() => { void player.position; ((transposed ? null : playheadRect?.closest('.editor-system')) ?? playheadRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  $effect(() => { void player.position; ((fold ? playheadRect?.closest('.editor-system') : null) ?? playheadRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
 
   const flip = (y: number, height: number) => (inverted ? height - y : y);
   function offsets(stream: StreamLayout) {
@@ -377,7 +383,7 @@
 
   // Keep the cursor in view.
   let cursorRect = $state<SVGRectElement>();
-  $effect(() => { void version; ((transposed ? null : cursorRect?.closest('.editor-system')) ?? cursorRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  $effect(() => { void version; ((fold ? cursorRect?.closest('.editor-system') : null) ?? cursorRect)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
 
   const status = $derived.by(() => {
     void version;
@@ -504,8 +510,8 @@
       bind:this={fileInput} onchange={(event) => importFile(event.currentTarget.files?.[0])} />
   </InputFrame>
 
-  <div class="editor-scroll" bind:clientWidth={width}>
-    <div class="editor-streams" class:transposed data-measures={status.measures} data-transposed={transposed}>
+  <div class="editor-scroll" bind:clientWidth={width} bind:clientHeight={viewHeight}>
+    <div class="editor-streams" class:transposed class:columns={transposed && fold} data-fold={fold} data-measures={status.measures} data-transposed={transposed}>
       {#each view.systems as system, index}
         {@const top = system.hands[0].stream}
         <div class="sheet-stream-box editor-system" class:hands={system.hands.length > 1} class:inverted class:transposed data-system={index}>
@@ -651,6 +657,8 @@
   .sheet-stream, .sheet-marks { display: block; overflow: visible; }
   /* Transposed: markings and hands side by side; separate hands put the left hand on the left. */
   .editor-streams.transposed { width: fit-content; }
+  /* Folded and transposed: the stream's columns sit left to right, and the editor scrolls sideways. */
+  .editor-streams.columns { flex-direction: row; align-items: flex-start; gap: var(--min-box); padding-bottom: 0; }
   .sheet-stream-box.transposed { display: flex; flex-direction: row; align-items: flex-start; gap: calc(var(--min-box) / 8); width: fit-content; }
   .sheet-stream-box.transposed .sheet-hands { flex-direction: row; }
   .sheet-stream-box.hands.transposed .sheet-hands {

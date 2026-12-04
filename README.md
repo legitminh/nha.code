@@ -219,17 +219,28 @@ The sheet has no stave; it only shows which key is pressed when:
   left hand and the thick bar go to the bottom.
 - **sheet pane → transpose** (off by default) runs the music down the page instead of across
   it, in the sheet, the editor and the PDF export. Time goes down, one display cell per row,
-  and octaves rise from left to right, with the origin line on the left border. The stream never
-  wraps: the whole song is one stream, and the page scrolls vertically (lockstep paging never
-  splits a measure). Digits and modifier marks stay upright. Modifiers sit left of the digit
+  and octaves rise from left to right, with the origin line on the left border. With **fold**
+  on, the stream folds into columns as tall as the view, left to right, and the sheet scrolls
+  sideways; with fold off it is one stream scrolled down the page (lockstep paging never splits a
+  measure). Digits and modifier marks stay upright. Modifiers sit left of the digit
   (**modifiers: right** puts them on its right). Barlines run across, and held cells
-  are drawn as a short vertical bar. Markings sit left of the stream in columns. Each takes the
-  width it needs, and its text wraps when the screen is too narrow. A marking that would run
-  into an earlier one moves one column further out. The arpeggio wiggle moves out of the stream into
+  are drawn as a short vertical bar. Markings sit left of the stream in columns.
+  **text direction: parallel** (default) runs their text along the stream, one upright character
+  per cell, so a marking forms a vertical line, and markings stack into columns the way rows
+  stack above an untransposed stream. **perpendicular** runs text across the page instead. Each
+  marking then takes the width it needs and wraps when the screen is too narrow. A marking that
+  would run into an earlier one moves one column further out. The arpeggio wiggle moves out of the stream into
   a lane left of the origin line, so a rolled chord no longer needs a column of its own. The pedal
   lane goes left or right of the stream (**pedal: left/right**). Separate hands sit side by side,
   left hand on the left, under a thick bar on the origin side. **Order: inverted** mirrors all of
-  it left to right. The PDF cuts the stream into pages at barlines, scaled only to fit the page's width.
+  it left to right. In the PDF, folded columns go left to right across each page; an unfolded
+  stream is cut into pages at barlines and scaled only to fit the page's width.
+- **sheet pane → fold** (on by default) wraps streams to the view, and the sheet scrolls across
+  them: down the page, or sideways for transposed columns. Off, the whole song is one stream that
+  runs on and scrolls along itself: sideways, or down when transposed. Sideways scrolling is
+  Keyflow's horizontal `Document`. A vertical wheel scrolls sideways there unless the content is
+  also taller than the view. It applies to the editor too. The PDF prints an unfolded stream cut
+  into page-wide lines at barlines, scaled only to fit the page's height.
 - **Sheet pane → Origin line / Octave lines** are number fields for the origin line and octave line
   stroke widths, in min-box units (0.01–0.25; defaults 0.06 and 0.03).
 - The sheet sits in Keyflow's `Document`. **Sheet pane → Lockstep scrolling** switches
@@ -440,8 +451,9 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.21.0**, latest release verified on 2026-11-30, from upstream revision
-`70a1445` (archive SHA-256 `1ebf1295c5e0561493da08979de370dee78bd48ee8353a38c8ae3be3b3e39d59`).
+Version **0.22.0**, latest release verified on 2026-12-04, from upstream revision
+`ee97793` (archive SHA-256 `215af896c769772ac2c384a7be43a252ea1d11c61810b072713bfa591f7ff49d`).
+0.22.0 adds horizontal scrolling (`Document direction="horizontal"`), which the sheet uses.
 Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with

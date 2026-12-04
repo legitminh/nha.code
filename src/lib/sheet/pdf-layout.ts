@@ -75,32 +75,36 @@ export function fitScale(lines: LineSize[], margins: PdfMargins): number {
 }
 
 /**
- * Places the lines on A4 pages, top to bottom, `gap` CSS pixels apart (scaled with them).
+ * Places the lines on A4 pages, top to bottom, `gap` CSS pixels apart (scaled with them);
+ * with `columns` (a folded transposed sheet), left to right instead.
  * Automatic scaling prints at on-screen size, or smaller when a line would not fit.
  * A requested scale is used as given unless a line would not fit; then it drops to the fit.
  * A line starts a new page whenever it would cross the bottom margin.
  */
-export function layoutPdf(lines: LineSize[], gap: number, settings: PdfSettings): PdfLayout {
+export function layoutPdf(lines: LineSize[], gap: number, settings: PdfSettings, columns = false): PdfLayout {
   const fit = fitScale(lines, settings.margins);
   const wanted = settings.scale === null ? 1 : settings.scale / 100;
   const scale = Math.min(wanted, fit);
   const reduced = settings.scale !== null && wanted > fit;
   const k = scale * PX_MM;
-  const bottom = A4.height - settings.margins.bottom;
+  // Along the page: down it, or with `columns` across it.
+  const start = columns ? settings.margins.left : settings.margins.top;
+  const end = columns ? A4.width - settings.margins.right : A4.height - settings.margins.bottom;
   // Rounding slack, so a line that exactly fills the area is not pushed off it.
   const EPS = 1e-6;
   const pages: PlacedLine[][] = [];
   let page: PlacedLine[] = [];
-  let y = settings.margins.top;
+  let at = start;
   lines.forEach((line, index) => {
-    const height = line.height * k;
-    if (page.length && y + height > bottom + EPS) {
+    const [width, height] = [line.width * k, line.height * k];
+    const size = columns ? width : height;
+    if (page.length && at + size > end + EPS) {
       pages.push(page);
       page = [];
-      y = settings.margins.top;
+      at = start;
     }
-    page.push({ line: index, x: settings.margins.left, y, width: line.width * k, height });
-    y += height + gap * k;
+    page.push(columns ? { line: index, x: at, y: settings.margins.top, width, height } : { line: index, x: settings.margins.left, y: at, width, height });
+    at += size + gap * k;
   });
   if (page.length) pages.push(page);
   return { scale, fit, reduced, pages };
@@ -130,5 +134,12 @@ export function sliceLine(length: number, cuts: number[], page: number): [number
 export function transposedScale(width: number, settings: PdfSettings): number {
   const area = printable(settings.margins);
   const fit = width ? area.width / (width * PX_MM) : Infinity;
+  return Math.min(settings.scale === null ? 1 : settings.scale / 100, fit);
+}
+
+/** The scale an unfolded (untransposed) sheet prints at: only its height has to fit, its length is cut into lines. */
+export function unfoldedScale(height: number, settings: PdfSettings): number {
+  const area = printable(settings.margins);
+  const fit = height ? area.height / (height * PX_MM) : Infinity;
   return Math.min(settings.scale === null ? 1 : settings.scale / 100, fit);
 }

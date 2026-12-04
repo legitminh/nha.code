@@ -715,10 +715,27 @@ test('transpose runs the sheet down the page, markings on the left, and is remem
   await expect(page.getByRole('button', { name: /transpose: on/ })).toBeVisible();
   // Transposed, "above" and "below" the stream read as its left and right.
   await expect(page.getByRole('button', { name: /pedal: (left|right)/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /text direction: parallel/ })).toBeVisible();
   await closeSettings(page);
-  // One stream for the whole song, taller than wide; digits stay upright (no rotation of their own).
+  // Folded (the default), the stream folds into columns that fit the view, left to right.
   await expect(page.locator('.sheet-streams')).toHaveAttribute('data-transposed', 'true');
+  const columns = page.locator('.sheet-stream-box');
+  expect(await columns.count()).toBeGreaterThan(1);
+  const [a, b] = [await columns.nth(0).boundingBox(), await columns.nth(1).boundingBox()];
+  expect(b!.x).toBeGreaterThan(a!.x + a!.width - 1);
+  expect(Math.abs(b!.y - a!.y)).toBeLessThan(2);
+  // Parallel text: one upright character per cell, down the column.
+  await expect(page.locator('.side-marks').first()).toHaveAttribute('data-direction', 'parallel');
+  const chars = await page.locator('.side-marks .side-char').evaluateAll((els) => els.slice(0, 2).map((el) => el.getBoundingClientRect().y));
+  expect(chars[1]).toBeGreaterThan(chars[0]);
+  // Unfolded: one stream for the whole song, taller than wide; digits stay upright.
+  await paneMenu(page, 'Sheet');
+  await page.getByRole('button', { name: /fold: on/ }).click();
+  await page.getByRole('button', { name: /text direction: parallel/ }).click();
+  await expect(page.getByRole('button', { name: /text direction: perpendicular/ })).toBeVisible();
+  await closeSettings(page);
   await expect(page.locator('.sheet-stream-box')).toHaveCount(1);
+  await expect(page.locator('.side-marks')).toHaveAttribute('data-direction', 'perpendicular');
   expect(await box()).toBe(true);
   const [first, second] = await stream.locator('.sheet-note').evaluateAll((notes) => notes.slice(0, 2).map((note) => {
     const r = note.getBoundingClientRect();
@@ -732,4 +749,25 @@ test('transpose runs the sheet down the page, markings on the left, and is remem
   expect(marks!.x + marks!.width).toBeLessThanOrEqual((await stream.boundingBox())!.x + 1);
   await page.reload();
   await expect(page.locator('.sheet-streams')).toHaveAttribute('data-transposed', 'true');
+  await expect(page.locator('.sheet-streams')).toHaveAttribute('data-fold', 'false');
+});
+
+test('fold off runs the stream on in one line that scrolls sideways, and is remembered', async ({ page }) => {
+  await toggleView(page, 'sheet');
+  await expect(page.locator('.sheet-stream .sheet-note').first()).toBeVisible();
+  expect(await page.locator('.sheet-stream-box').count()).toBeGreaterThan(1);
+  await paneMenu(page, 'Sheet');
+  await page.getByRole('button', { name: /fold: on/ }).click();
+  await closeSettings(page);
+  await expect(page.locator('.sheet-stream-box')).toHaveCount(1);
+  // Keyflow's horizontal Document scrolls it, and the wheel scrolls along the stream.
+  const viewport = page.locator('.sheet-scroll [data-keyflow-scroll-viewport]');
+  await expect(viewport).toHaveAttribute('data-keyflow-scroll-direction', 'horizontal');
+  expect(await viewport.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.locator('.sheet-stream').first().hover();
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await page.reload();
+  await expect(page.locator('.sheet-streams')).toHaveAttribute('data-fold', 'false');
+  await expect(page.locator('.sheet-stream-box')).toHaveCount(1);
 });

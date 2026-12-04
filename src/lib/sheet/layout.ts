@@ -449,11 +449,10 @@ function layoutItem(item: DisplayItem, hand?: 'left' | 'right', transposed = fal
 /**
  * Lays out display items (see repeats.ts) as systems. With `separate`, each measure is laid
  * out once per hand (same columns, so a column is the same moment in both hands) and both
- * hands wrap at the same measures. `transposed` (the stream runs down the page) never wraps:
- * the whole song is one system, and rolled chords get no column of their own.
+ * hands wrap at the same measures (`width` is the stream's length, Infinity to never fold).
+ * `transposed` (the stream runs down the page) gives rolled chords no column of their own.
  */
 export function layoutItems(items: DisplayItem[], width: number, separate: boolean, transposed = false): SystemLayout[] {
-  if (transposed) width = Infinity;
   if (!separate) {
     return layoutStreams(items.map((item) => layoutItem(item, undefined, transposed)), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
   }
@@ -488,6 +487,8 @@ export type SystemMarks = {
   texts: MarkText[]; hairpins: Hairpin[]; voltas: Volta[]; rows: number;
   /** Transposed: each column's width in characters (see layoutMarks). */
   columns?: number[];
+  /** Transposed with parallel text: each text's characters stack down its column. */
+  parallel?: boolean;
 };
 
 /** Frames a marking text covers: one monospace glyph is about one frame (half a min-box) wide. */
@@ -568,12 +569,18 @@ function stackColumns(texts: MarkText[], hairpins: Hairpin[], voltas: Volta[], w
   return widths;
 }
 
+/** Transposed: how marking text runs beside the stream (Settings → sheet pane → text direction). */
+export type TextDirection = 'parallel' | 'perpendicular';
+export const TEXT_DIRECTIONS: TextDirection[] = ['parallel', 'perpendicular'];
+
 /**
  * Places every system's markings; a hairpin left open at a line end continues on the next line.
- * With `wrap` (transposed), markings go in columns beside the stream instead of rows above it,
- * texts wrapping at `wrap` characters (see stackColumns).
+ * With `wrap` (transposed), markings go in columns beside the stream instead of rows above it.
+ * `parallel` text runs along the stream, one upright character per display cell, and stacks into
+ * columns exactly like rows stack above an untransposed stream (two characters wide each);
+ * perpendicular text runs across, wrapping at `wrap` characters (see stackColumns).
  */
-export function layoutMarks(systems: SystemLayout[], wrap?: number): SystemMarks[] {
+export function layoutMarks(systems: SystemLayout[], wrap?: number, direction: TextDirection = 'perpendicular'): SystemMarks[] {
   let open: { kind: Hairpin['kind']; from: number; continued: boolean } | undefined;
   return systems.map((system) => {
     const stream = system.hands[0].stream;
@@ -611,13 +618,15 @@ export function layoutMarks(systems: SystemLayout[], wrap?: number): SystemMarks
     }
     const width = stream.x[stream.frames];
     if (open) hairpins.push({ kind: open.kind, from: open.from, to: width, continued: open.continued, open: true, row: 0 });
-    if (wrap !== undefined) {
+    if (wrap !== undefined && direction === 'perpendicular') {
       const columns = stackColumns(texts, hairpins, voltas, wrap);
       return { texts, hairpins, voltas, rows: columns.length, columns };
     }
     // Keep text inside the line: a marking near the right edge slides left to fit.
     for (const text of texts) text.frame = Math.max(0, Math.min(text.frame, width - textFrames(text)));
-    return { texts, hairpins, voltas, rows: stackRows(texts, hairpins, voltas) };
+    const rows = stackRows(texts, hairpins, voltas);
+    if (wrap !== undefined) return { texts, hairpins, voltas, rows, columns: Array.from({ length: rows }, () => 2), parallel: true };
+    return { texts, hairpins, voltas, rows };
   });
 }
 

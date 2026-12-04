@@ -289,7 +289,7 @@ test('simplify octave line turns four lines in a row into a diamond, then two in
   assert.deepEqual(drawn(1), [1]);
 });
 
-test('transposed: one system for the whole song, and a rolled chord gets no column of its own', async () => {
+test('transposed: a rolled chord gets no column of its own, and an unfolded stream is one system', async () => {
   const { layoutSystems } = await import('../src/lib/sheet/layout.ts');
   const chord = { number: '1', resolution: 4, notes: [
     { at: 0, len: 1, midi: 60, art: ['arpeggio' as const] }, { at: 0, len: 1, midi: 64, art: ['arpeggio' as const] }] };
@@ -297,7 +297,9 @@ test('transposed: one system for the whole song, and a rolled chord gets no colu
   const across = layoutSystems(measures, 8, false);
   assert.ok(across.length > 1);
   assert.equal(across[0].hands[0].stream.measures[0].frames, 5);
-  const down = layoutSystems(measures, 8, true, true);
+  // Folded, transposed streams still wrap (into columns); unfolded (Infinity), the song is one system.
+  assert.ok(layoutSystems(measures, 8, true, true).length > 1);
+  const down = layoutSystems(measures, Infinity, true, true);
   assert.equal(down.length, 1);
   assert.equal(down[0].hands.length, 2);
   assert.equal(down[0].hands[0].stream.measures.length, 30);
@@ -318,11 +320,27 @@ test('transposed markings wrap to the room left and move to further columns when
       { at: 3, kind: 'wedge' as const, text: 'crescendo' }] },
     { number: '2', resolution: 4, notes: [], marks: [{ at: 1, kind: 'wedge' as const, text: 'stop' }] },
   ];
-  const [marks] = layoutMarks(layoutSystems(measures, 4, false, true), 8);
+  const [marks] = layoutMarks(layoutSystems(measures, Infinity, false, true), 8, 'perpendicular');
   // "f=0.5 dolce cantando" wraps to three lines (cells 0-2), so p at cell 1 moves out a column;
   // the hairpin starting at cell 3 fits back next to the stream.
   assert.deepEqual(marks.texts.map((text) => [text.frame, text.row, text.lines!.length]), [[0, 0, 3], [1, 1, 1]]);
   assert.deepEqual(marks.hairpins.map((pin) => [pin.from, pin.to, pin.row]), [[3, 6, 0]]);
   assert.deepEqual(marks.columns, [8, 1]);
   assert.equal(marks.rows, 2);
+});
+
+test('transposed parallel text runs along the stream and stacks into columns like rows', async () => {
+  const { layoutMarks, layoutSystems } = await import('../src/lib/sheet/layout.ts');
+  const measures = [
+    { number: '1', resolution: 4, f: 0.5, notes: [], marks: [
+      { at: 0, kind: 'dynamic' as const, text: 'p' },
+      { at: 2, kind: 'wedge' as const, text: 'crescendo' }] },
+    { number: '2', resolution: 4, notes: [], marks: [{ at: 1, kind: 'wedge' as const, text: 'stop' }] },
+  ];
+  const [marks] = layoutMarks(layoutSystems(measures, Infinity, false, true), 8, 'parallel');
+  // "f=0.5 p" takes cells 0-7 down its column, so the hairpin from cell 2 moves out to column 1.
+  assert.equal(marks.parallel, true);
+  assert.deepEqual(marks.texts.map((text) => [text.frame, text.row]), [[0, 0]]);
+  assert.deepEqual(marks.hairpins.map((pin) => [pin.from, pin.to, pin.row]), [[2, 6, 1]]);
+  assert.deepEqual(marks.columns, [2, 2]);
 });
