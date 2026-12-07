@@ -41,17 +41,26 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
   // f shows like a tempo marking.
   await expect(editor.locator('.sheet-mark').first()).toHaveText('f=0.5');
-  // l makes the width a half note: 3 writes 3 and its dash. Enter goes one timeframe on whatever
-  // the width (onto the dash), so twice; h back to quarters, a Enter b Enter fills measure 1, and
-  // the next frame is in a new measure 2.
-  await expect(editor).toHaveAttribute('data-width', '1');
-  await type(page, 'l', '3', 'Enter', 'Enter', 'h', 'a', 'Enter', 'b', 'Enter');
+  // w asks for the duration's denominator, then its numerator (in measures): w 2 1 is a half note.
+  // 3 writes 3 and its dash. Enter goes one timeframe on whatever the duration (onto the dash), so
+  // twice; w 4 1 back to quarters, a Enter b Enter fills measure 1, and the next frame is in a new measure 2.
+  await expect(editor).toHaveAttribute('data-duration', '1/4');
+  await type(page, 'w');
+  await enterNumber(page, '2');
+  await enterNumber(page, '1');
+  await expect(editor).toHaveAttribute('data-duration', '1/2');
+  await type(page, '3', 'Enter', 'Enter', 'w');
+  await enterNumber(page, '4');
+  await enterNumber(page, '1');
+  await type(page, 'a', 'Enter', 'b', 'Enter');
   expect(await notes(page)).toEqual(['3@72/0', 'a@79/0', 'b@80/0']);
   await expect(editor.locator('.hold')).toHaveCount(1);
   await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '2');
-  // w takes one hex digit at resolution 4: w 3 is three quarters.
-  await type(page, 'w', '3');
-  await expect(editor).toHaveAttribute('data-width', '3');
+  // h and l step the denominator: 1/5 and back to 1/4.
+  await type(page, 'h');
+  await expect(editor).toHaveAttribute('data-duration', '1/5');
+  await type(page, 'l');
+  await expect(editor).toHaveAttribute('data-duration', '1/4');
   // While the editor has the keyboard, app shortcuts (k toggles the keyboard pane) do not fire: k raises the octave.
   await type(page, 'k');
   await expect(editor).toHaveAttribute('data-octave', '5');
@@ -61,8 +70,11 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
 test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k change the selected note', async ({ page }) => {
   await page.goto('/');
   await openEditor(page);
-  // o 5 4: octave 5, then 4; the cursor waits above it, at the end of the frame.
-  await type(page, 'o', '5', '4');
+  // o opens the octave field: 5, then 4 writes in octave 5; the cursor waits above it, at the end of the frame.
+  await type(page, 'o');
+  await enterNumber(page, '5');
+  await expect(page.locator('[data-field="octave"]')).toHaveAttribute('data-value', '5');
+  await type(page, '4');
   const cursor = page.locator('.editor-cursor');
   await expect(cursor).toHaveAttribute('data-line', '1');
   // Up (octave 0 on top: the lower note) selects the 4; a key replaces it in its own octave.
@@ -70,7 +82,9 @@ test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k 
   expect(await notes(page)).toEqual(['6@87/0']);
   await expect(cursor).toHaveAttribute('data-line', '0');
   // i o 4 3: insert a 3 of octave 4 below it; the cursor stays on the 6.
-  await type(page, 'i', 'o', '4', '3');
+  await type(page, 'i', 'o');
+  await enterNumber(page, '4');
+  await type(page, '3');
   expect(await notes(page)).toEqual(['3@72/0', '6@87/1']);
   await expect(cursor).toHaveAttribute('data-line', '1');
   // j lowers the selected 6 an octave (still above the 3); k raises it back.
@@ -79,11 +93,28 @@ test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k 
   await type(page, 'k');
   expect(await notes(page)).toEqual(['3@72/0', '6@87/1']);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '4');
-  // l and h lengthen and shorten the selected note.
+  // w 2 1 makes the selected note a half; l and h step its denominator: a whole, then a half again.
+  const duration = page.locator('[data-field="duration"]');
+  const holds = page.locator('.editor-stream .hold');
+  await type(page, 'w');
+  await enterNumber(page, '2');
+  await enterNumber(page, '1');
+  await expect(duration).toHaveAttribute('data-value', '1/2');
+  await expect(holds).toHaveCount(1);
   await type(page, 'l');
-  await expect(page.locator('.editor-stream .hold')).toHaveCount(1);
+  await expect(duration).toHaveAttribute('data-value', '1/1');
+  await expect(holds).toHaveCount(3);
   await type(page, 'h');
-  await expect(page.locator('.editor-stream .hold')).toHaveCount(0);
+  await expect(duration).toHaveAttribute('data-value', '1/2');
+  await expect(holds).toHaveCount(1);
+  // w 4 3 sets it to three quarters.
+  await type(page, 'w');
+  await enterNumber(page, '4');
+  await enterNumber(page, '3');
+  await expect(duration).toHaveAttribute('data-value', '3/4');
+  await type(page, 'w');
+  await enterNumber(page, '4');
+  await enterNumber(page, '1');
   await type(page, 'ArrowDown', 'Enter', '7');
   await expect(cursor).toHaveAttribute('data-cell', '1');
   // Backspace: the 7, then (its frame now empty) the previous frame's top note, the 6.
@@ -123,6 +154,10 @@ test('line resolution, measure frequency, two streams, export and reload', async
   // A triplet line over the quarters: rl sets the line's own resolution.
   await type(page, 'r', 'l');
   await enterNumber(page, '3');
+  // Triplets last 1/3 (w 3 1): a quarter would not fit the line's grid.
+  await type(page, 'w');
+  await enterNumber(page, '3');
+  await enterNumber(page, '1');
   await type(page, '7', 'Enter', '8', 'Enter', '9', 'Enter');
   expect((await notes(page)).filter((note) => note.endsWith('/1'))).toEqual(['7@76/1', '8@77/1', '9@78/1']);
   // f sets measures per second for this measure.

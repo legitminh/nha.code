@@ -72,8 +72,8 @@ One toolbar sits on top, in two modes:
   number can be on, side by side, and the choice is remembered per browser. The keyboard pane
   has no tools.
 - **Pane tools**: the tools of the active pane, the sheet's or the editor's. **Escape** (the
-  **◂ sheet** / **◂ editor** button; in the editor it first cancels a pending **i**, **o** or
-  **w**) goes back to the app tools.
+  **◂ sheet** / **◂ editor** button; in the editor it first cancels a pending **i**) goes back
+  to the app tools.
 
 The **active pane** is the one last activated: shown from the views menu, entered from the
 toolbar or clicked (its enter button is underlined). While a pane's tools are showing, moving the
@@ -312,19 +312,20 @@ there), where new notes go.
 
 - **0–9, a, b** with the cursor on a note **replace** it: the new pitch class in that note's own
   octave, keeping its length (moved by octaves if the lines' pitch order needs it); the cursor
-  stays on it. At the end of a frame they write a new note in the current octave and the cursor
-  moves on above it, so **3 4** is the chord 3,4 (the cursor waits above the 4).
+  stays on it. At the end of a frame they write a new note in the current octave, placed where its
+  pitch belongs among the notes sounding there (like a piano key: a 7 of octave 2 typed over an 8
+  of octave 4 goes below the 8, it is not raised over it), and the cursor waits just after it, so
+  **3 4** is the chord 3,4 (the cursor waits above the 4).
 - **i** then a key **inserts** a new note at the selected one, like text: that note and the ones
-  above move up a line, and the cursor stays on the note it was on (**i o 4 3** inserts a 3 of
-  octave 4). **Escape** cancels a pending **i**, **o** or **w**.
-- **Enter** moves to the next timeframe (one cell), whatever the width: a longer note only adds
+  above move up a line, and the cursor stays on the note it was on. **Escape** cancels a pending
+  **i**.
+- **Enter** moves to the next timeframe (one cell), whatever the duration: a longer note only adds
   dashes, it does not move the next frame. On an empty frame Enter leaves a rest; past the
   measure's end it goes into the next measure (a new one past the last). The cursor lands above
   the notes still sounding there.
-- **l** (or **-**) with the cursor on a note makes it one timeframe longer (one more dash, across
-  the barline if it ends there); a note in the way on that line moves up a line. **h** makes it
-  one timeframe shorter (down to one). **k** and **j** raise and lower it an octave, unless that
-  would break the lines' pitch order.
+- **-** with the cursor on a note makes it one timeframe longer (one more dash, across the
+  barline if it ends there); a note in the way on that line moves up a line. **k** and **j** raise
+  and lower it an octave, unless that would break the lines' pitch order.
 - **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
   with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
   (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
@@ -338,14 +339,19 @@ there), where new notes go.
   on top) the higher note is below, so Down goes higher. Transposed, time runs down the page, so **Up** and **Down** go to
   the previous and next timeframe, and **Left** and **Right** go to the lower and higher note
   (reversed with Order: inverted).
-- The **width** is how long each new note lasts, a default like the octave: it starts at
-  1/4 of a measure (one timeframe at the default resolution 4). **w** then hex digits sets it in
-  timeframes of the cursor's line, with as many digits as the resolution needs to write
-  resolution − 1 (one digit up to resolution 16, two from 17); all zeros means a whole measure.
-  At the end of a frame, **h** and **l** make it one timeframe shorter or longer, past a measure too. A note runs on
-  across barlines and is never cut short: a note already further along its line moves up a line.
-- The octave for new notes starts at 4. **o** then a digit sets it (**o 5 4**: octave 5, then
-  write 4); at the end of a frame, **j** and **k** lower and raise it.
+- Your output, the octave and duration new notes are written in, shows on the toolbar as
+  **lower** [octave] **higher** and **shorter** [numerator]/[denominator] **longer**.
+- The **duration** is a fraction of measures, 1/4 at first. **w** asks for its denominator, then
+  its numerator (**w 4** Enter **3** Enter is 3/4; up to 16 measures, denominators up to 96). With
+  the cursor on a note it sets that note's duration too; either way it becomes the duration of new
+  notes. **h** and **l** (shorter, longer) step the denominator up or down by one (1/4 → 1/5 or
+  1/3), of the selected note's duration when on a note (which then becomes the default). Where a
+  duration ends between a line's cells, that line (in the measure where the note ends) takes the
+  least finer resolution that has the end (1/3 on a line of 4 makes it 12), its notes keeping
+  their times. A note runs on across barlines and is never cut short: a note already further
+  along its line moves up a line.
+- The octave for new notes starts at 4. **o** opens its field (**o 5** Enter: octave 5); at the
+  end of a frame, **j** and **k** (lower, higher) step it.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
   octaves (3 written over 3 becomes the next octave's 3).
 - **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine

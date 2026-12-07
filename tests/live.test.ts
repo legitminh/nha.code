@@ -50,7 +50,7 @@ test('live notes write onto stacked lines from the cursor, across the barline, a
 
 test('a single played key on a selected note replaces it; a key after i inserts; a chord is written from the cursor', () => {
   const editor = new Editor(newProject());
-  editor.shiftWidth(1);
+  editor.setDuration(2, 4);
   editor.digit(3);
   editor.nodeStep(-1);  // on the 3 (two cells long)
   const cells = () => editor.project.measures[0].streams.right.lines.map((line) => line.cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : cell)));

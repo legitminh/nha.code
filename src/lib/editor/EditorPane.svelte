@@ -180,7 +180,7 @@
   /** Sounds the note just written. */
   let lastWritten = 0;
   function preview() { if (lastWritten) onpreview?.(lastWritten); }
-  /** A note key: replaces the selected note, or writes a new one (or sets the octave or width after o or w). */
+  /** A note key: replaces the selected note, or writes a new one (or sets the octave after o). */
   function write(value: number) {
     let pitch: number | undefined;
     run(() => { pitch = editor.digit(value); });
@@ -207,6 +207,13 @@
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
+  /** The duration's numerator field, and the denominator just entered (w asks for it first). */
+  let numBox = $state<{ enter: () => Promise<void> }>();
+  let pendingDen = $state<number | undefined>();
+  // The fields hold NaN between entries (showing the duration through `format`), so every entry
+  // counts as a change, even one that repeats the current number.
+  let numDraft = $state(NaN);
+  let denDraft = $state(NaN);
 
   function exportJson() {
     const song = toSong(editor.project, slug(editor.project.title));
@@ -403,18 +410,16 @@
       measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
       cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(),
       stream: editor.find(cursor.stream)?.node.name ?? cursor.stream, streams: editor.visibleStreams().length,
-      octave: editor.octave, pending: editor.pendingOctave, pendingInsert: editor.pendingInsert, widthCells: editor.widthCells(), pendingWidth: editor.pendingWidth,
+      octave: editor.octave, pending: editor.pendingOctave, pendingInsert: editor.pendingInsert, num: editor.duration.num, den: editor.duration.den,
       message: editor.message,
       title: project.title,
     };
   });
   const DIGITS = Array.from({ length: 12 }, (_, d) => d);
-  /** c–f only mean something while typing a width (there are 12 pitch classes). */
-  const WIDTH_DIGITS = [12, 13, 14, 15];
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="editor-screen" aria-label="Editor" data-playing={playing} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
+<section class="editor-screen" aria-label="Editor" data-playing={playing} data-focused={focused} data-octave={status.octave} data-duration={`${editor.duration.num}/${editor.duration.den}`}
   onpointerdown={() => (onactivate ? onactivate() : focus())}>
   <InputFrame {frame}>
     <!-- The editor's tools: shown in the app toolbar while the editor is the active pane. -->
@@ -426,11 +431,6 @@
         {#each DIGITS as d}
           <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
         {/each}
-        {#if status.pendingWidth !== null}
-          {#each WIDTH_DIGITS as d}
-            <StaticInteractable keys={d.toString(16)} on_close={() => run(() => editor.digit(d))}>{d.toString(16)}</StaticInteractable>
-          {/each}
-        {/if}
       </div>
       <div class="editor-group">
         <StaticButton keys="i" on_close={() => run(() => editor.insertPrefix())}>insert{status.pendingInsert ? '…' : ''}</StaticButton>
@@ -439,30 +439,41 @@
         <StaticButton keys="-" on_close={() => run(() => editor.lengthen())}>lengthen</StaticButton>
         <StaticButton keys="x" on_close={() => run(() => editor.clear())}>clear</StaticButton>
       </div>
+      <!-- Your output: the octave and duration new notes are written in. j and k move the selected
+           note an octave instead; h and l (and w) also set the selected note's duration. -->
       <div class="editor-group" aria-label="Octave">
-        <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>
         <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
-        <span class="editor-value" data-field="octave" style:color={octaveLineColor(status.octave)}>{status.octave}</span>
-        <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>raise</StaticButton>
+        <span class="editor-octave" data-field="octave" data-value={status.octave} style:color={octaveLineColor(status.octave)}>
+          <NumberBox label="octave" value={status.octave} min={0} max={8} enterTrigger="o" width="3ch"
+            onchange={(value) => run(() => editor.setOctave(value))} />
+        </span>
+        <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>higher</StaticButton>
       </div>
-      <div class="editor-group" aria-label="Width">
-        <StaticButton keys="w" on_close={() => run(() => editor.widthPrefix())}>width{status.pendingWidth !== null ? `…${status.pendingWidth}` : ''}</StaticButton>
+      <!-- Duration in measures: w asks for the denominator, then the numerator. -->
+      <div class="editor-group" aria-label="Duration">
         <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
-        <span class="editor-value" data-field="width">{status.widthCells}/{status.cells}</span>
+        <span class="editor-duration" data-field="duration" data-value={`${status.num}/${status.den}`}>
+          <NumberBox bind:this={numBox} bind:value={numDraft} format={() => String(status.num)} label="duration numerator"
+            min={1} max={16 * (pendingDen ?? status.den)} enterTrigger={null} width="4ch"
+            onchange={(value) => {
+              const den = pendingDen ?? status.den;
+              pendingDen = undefined; numDraft = NaN;
+              run(() => editor.setDuration(value, den));
+            }} />/<NumberBox bind:value={denDraft} format={() => String(status.den)} label="duration denominator"
+            min={1} max={96} enterTrigger="w" width="4ch"
+            onchange={(value) => { pendingDen = value; denDraft = NaN; void numBox?.enter(); }} />
+        </span>
         <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
       </div>
       <div class="editor-group" aria-label="Measures and streams">
         <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
         <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
         <StreamMenu {editor} {version} {run} {disabled} />
-        <!-- While a width is typed, e and f are its digits: the project menu waits. -->
-        {#if status.pendingWidth === null}
-          <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
-            { label: 'new project', on_select: reset },
-            { label: 'import (json, midi, musicxml)', on_select: () => fileInput?.click() },
-            { label: 'export json', on_select: exportJson },
-          ]} />
-        {/if}
+        <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
+          { label: 'new project', on_select: reset },
+          { label: 'import (json, midi, musicxml)', on_select: () => fileInput?.click() },
+          { label: 'export json', on_select: exportJson },
+        ]} />
       </div>
       <div class="editor-group" aria-label="Playback">
         <SubKeyframe label="play" enterTrigger="y" class="toolbar-menu editor-playback">
@@ -485,7 +496,7 @@
         <StaticButton keys="arrowup" on_close={up}><span class="visually-hidden">up</span></StaticButton>
         <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
         {#if focused}
-          <StaticButton keys="escape" on_close={() => (status.pending || status.pendingWidth !== null || status.pendingInsert ? run(() => editor.cancelPrefix()) : leave())}>
+          <StaticButton keys="escape" on_close={() => (status.pending || status.pendingInsert ? run(() => editor.cancelPrefix()) : leave())}>
             ◂ editor</StaticButton>
         {/if}
       </div>
@@ -501,13 +512,8 @@
           onchange={(value) => run(() => editor.setMeasureResolution(value))} /></label>
         <label>line resolution <NumberBox label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
           onchange={(value) => run(() => editor.setLineResolution(value))} /></label>
-        <!-- While a width is typed, f is its digit: the field waits. -->
-        {#if status.pendingWidth === null}
-          <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
-            onchange={(value) => run(() => editor.setF(value))} /></label>
-        {:else}
-          <span data-field="f">{formatF(status.f)}</span>
-        {/if}
+        <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
+          onchange={(value) => run(() => editor.setF(value))} /></label>
       {:else}
         <span data-field="measure">measure {status.measure}/{status.measures}</span>
         <span data-field="line">line {status.line}</span>

@@ -40,6 +40,12 @@ export const MAX_OCTAVE = 8;
 const A0 = 21;
 const MAX_MIDI = 21 + 12 * 9 - 1;
 const EPSILON = 1e-9;
+/** The finest line resolution the editor makes (a duration's denominator goes up to it). */
+const MAX_RESOLUTION = 96;
+/** A fraction of a measure. */
+export type Fraction = { num: number; den: number };
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : Math.abs(a));
+const reduce = (num: number, den: number): Fraction => { const g = gcd(num, den) || 1; return { num: num / g, den: den / g }; };
 /** The longest width, in measures. */
 const MAX_WIDTH_MEASURES = 16;
 
@@ -94,10 +100,10 @@ export class Editor {
   octave = DEFAULT_OCTAVE;
   /** `o` was pressed: the next digit sets the octave. */
   pendingOctave = false;
-  /** How long a written note lasts, as a fraction of a measure (a default, like the octave). */
-  width = 1 / DEFAULT_RESOLUTION;
-  /** `w` was pressed: the hex digits typed so far for the width; null when not entering one. */
-  pendingWidth: string | null = null;
+  /** How long a new note lasts, as a fraction of a measure (a default, like the octave). */
+  duration: Fraction = { num: 1, den: DEFAULT_RESOLUTION };
+  /** The duration as a number of measures. */
+  get width() { return this.duration.num / this.duration.den; }
   /** `i` was pressed: the next note key inserts a new note at the cursor instead of replacing the selected one. */
   pendingInsert = false;
   /** A short note about the last command (why it did nothing, what it changed). */
@@ -213,26 +219,14 @@ export class Editor {
   // length, so stacking and deleting skip them. On a note, h / l and j / k change that note's
   // length and octave; at the end of a frame, the width and the octave for new notes.
 
-  /** Hex digits `w` asks for at a resolution: enough to write resolution − 1 (16 → 1, 17 → 2). */
-  widthDigits(resolution = this.resolutionOf()) { return Math.max(1, (resolution - 1).toString(16).length); }
   /** The current width in timeframes (cells) of a line of `resolution`. */
   widthCells(resolution = this.resolutionOf()) { return Math.max(1, Math.round(this.width * resolution + EPSILON)); }
 
   /**
-   * A digit key, 0–f: sets the octave after `o`, collects the width after `w`, otherwise types
-   * that note (0–b, see typeNote). Returns the pitch written, if any.
+   * A digit key, 0–b: sets the octave after `o`, otherwise types that note (see typeNote).
+   * Returns the pitch written, if any.
    */
   digit(value: number): number | undefined {
-    if (this.pendingWidth !== null) {
-      const r = this.resolutionOf();
-      this.pendingWidth += value.toString(16);
-      if (this.pendingWidth.length < this.widthDigits(r)) { this.message = `width: ${this.pendingWidth}…`; return; }
-      // All zeros means the whole measure.
-      const frames = parseInt(this.pendingWidth, 16) || r;
-      this.pendingWidth = null;
-      this.setWidthCells(frames, r);
-      return;
-    }
     if (this.pendingOctave) {
       this.pendingOctave = false;
       if (value > MAX_OCTAVE) { this.message = `no octave ${value.toString(16)}`; return; }
@@ -257,13 +251,25 @@ export class Editor {
   typeNote(value: number) {
     const note = this.selected();
     if (note && !this.pendingInsert) return this.replace(pitchOf(octaveOfMidi(note.midi), value));
-    return this.write(pitchOf(this.octave, value));
+    // At the end of a frame the note keeps the octave and goes where its pitch belongs among the
+    // notes sounding there, like a piano key.
+    const midi = pitchOf(this.octave, value);
+    if (!this.pendingInsert) this.relocate(midi + .5);
+    return this.write(midi);
+  }
+
+  /** The octave for new notes (typed notes are written in it). */
+  setOctave(octave: number) {
+    this.pendingOctave = false;
+    const o = Math.round(octave);
+    if (!(o >= MIN_OCTAVE && o <= MAX_OCTAVE)) { this.message = `octaves go from ${MIN_OCTAVE} to ${MAX_OCTAVE}`; return; }
+    this.octave = o;
+    this.message = `octave ${o}`;
   }
 
   /** The selected note becomes `midi` (moved by octaves to keep the lines in pitch order). */
   replace(midi: number) {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = false;
     const note = this.selected();
     if (!note) return this.write(midi);
@@ -276,7 +282,6 @@ export class Editor {
   /** `i`: the next note key inserts a new note at the cursor (below the selected note) instead of replacing it. */
   insertPrefix() {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = true;
     this.message = 'insert: type 0–b';
   }
@@ -290,7 +295,6 @@ export class Editor {
    */
   write(midi: number) {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = false;
     const at = { ...this.cursor };
     const [moment] = this.span(at);
@@ -303,6 +307,9 @@ export class Editor {
     }
     const pitch = this.fit(midi, at);
     this.line(at).cells[at.cell] = { midi: pitch };
+    // The line's grid takes the duration's end (a finer resolution where it must).
+    const fitted = this.fitGrid(at, this.duration);
+    if (fitted) Object.assign(at, fitted);
     const cut = this.extend(at, this.width);
     this.message = cut ? 'shortened: no room further on'
       : pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
@@ -348,7 +355,6 @@ export class Editor {
    */
   next() {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = false;
     const r = this.resolutionOf();
     const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / r);
@@ -365,7 +371,6 @@ export class Editor {
    */
   backspace() {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = false;
     const { measure, stream, line } = this.cursor;
     const [at] = this.span();
@@ -404,7 +409,6 @@ export class Editor {
    */
   lengthen() {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.pendingInsert = false;
     const { measure, stream, line } = this.cursor;
     const [at] = this.span();
@@ -426,21 +430,6 @@ export class Editor {
     this.message = '';
   }
 
-  /** h on a note: one timeframe shorter (its last dash goes), down to one timeframe. */
-  shorten() {
-    this.pendingOctave = false;
-    this.pendingWidth = null;
-    this.pendingInsert = false;
-    const { measure, stream, line, cell } = this.cursor;
-    if (!this.selected()) { this.message = 'h shortens the note under the cursor'; return; }
-    const cells = this.chain(measure, stream, line, cell);
-    if (cells.length < 2) { this.message = 'shortest: one timeframe'; return; }
-    const last = cells.at(-1)!;
-    this.stream(last.measure, stream).lines[line].cells[last.cell] = null;
-    if (last.measure !== measure) this.prune(last.measure, stream);
-    this.message = '';
-  }
-
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
     const touched = this.clearFrom(this.cursor);
@@ -449,7 +438,6 @@ export class Editor {
 
   /** `o`: the next digit sets the octave for new notes (o 5 4 = octave 5, then write 4). */
   octavePrefix() {
-    this.pendingWidth = null;
     this.pendingOctave = true;
     this.message = 'octave: type 0–8';
   }
@@ -457,7 +445,6 @@ export class Editor {
   /** j / k: the selected note an octave down or up; at the end of a frame, the octave for new notes. */
   shiftOctave(by: number) {
     this.pendingOctave = false;
-    this.pendingWidth = null;
     if (this.selected()) { this.moveNoteOctave(by); return; }
     this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
     this.message = `octave ${this.octave}`;
@@ -477,30 +464,97 @@ export class Editor {
     this.message = `octave ${octaveOfMidi(pitch)}`;
   }
 
-  /** `w`: the next hex digits (as many as the resolution needs) set the width in timeframes. */
-  widthPrefix() {
+  /**
+   * `w`: a duration in measures, `num`/`den` (w asks for the denominator, then the numerator).
+   * It becomes the duration of new notes, and the selected note's: that note is cut or held on
+   * (pushing a note in its way up a line). Where the duration does not end on the line's grid,
+   * the line where it ends takes a finer resolution (up to 96), its notes keeping their times.
+   */
+  setDuration(num: number, den: number) {
     this.pendingOctave = false;
-    this.pendingWidth = '';
-    const digits = this.widthDigits();
-    this.message = `width: type ${digits} hex digit${digits > 1 ? 's' : ''}`;
+    const n = Math.round(num);
+    const d = Math.round(den);
+    if (!(n >= 1 && d >= 1)) { this.message = 'a duration is at least 1/96'; return; }
+    if (d > MAX_RESOLUTION) { this.message = `the denominator goes up to ${MAX_RESOLUTION}`; return; }
+    if (n / d > MAX_WIDTH_MEASURES) { this.message = `a duration is at most ${MAX_WIDTH_MEASURES} measures`; return; }
+    const duration = reduce(n, d);
+    const note = !!this.selected();
+    if (note && !this.resize(duration)) return;
+    this.duration = duration;
+    if (!note || this.message !== 'shortened: no room further on') this.message = `${note ? 'note' : 'duration'} ${duration.num}/${duration.den}`;
   }
 
   /**
-   * h / l: the selected note one timeframe shorter or longer; at the end of a frame, the width
-   * for new notes (at least one timeframe; a note can run on past its measure).
+   * h / l: the denominator one up (shorter) or down (longer): 1/4 → 1/5 or 1/3. On a note, of
+   * that note's duration (which becomes the default); at the end of a frame, of the default.
    */
   shiftWidth(by: number) {
-    this.pendingWidth = null;
     this.pendingOctave = false;
-    if (this.selected()) { if (by > 0) this.lengthen(); else this.shorten(); return; }
-    const r = this.resolutionOf();
-    this.setWidthCells(this.widthCells(r) + by, r);
+    const base = this.noteDuration() ?? this.duration;
+    const den = base.den - by;
+    if (den < 1) { this.message = `${base.num}/1: w sets a longer duration`; return; }
+    this.setDuration(base.num, den);
   }
 
-  private setWidthCells(cells: number, resolution: number) {
-    const frames = Math.max(1, Math.min(MAX_WIDTH_MEASURES * resolution, cells));
-    this.width = frames / resolution;
-    this.message = `width ${frames}/${resolution}`;
+  /** The selected note's duration in measures (across barlines), lowest terms. */
+  noteDuration(): Fraction | undefined {
+    if (!this.selected()) return undefined;
+    const { measure, stream, line, cell } = this.cursor;
+    let total: Fraction = { num: 0, den: 1 };
+    for (const spot of this.chain(measure, stream, line, cell)) {
+      const r = lineResolution(this.measure(spot.measure), this.stream(spot.measure, stream).lines[line]);
+      total = reduce(total.num * r + total.den, total.den * r);
+    }
+    return total;
+  }
+
+  /** The selected note lasts `duration`: its dashes are cut or held on. False (and nothing changes) when it cannot fit the grid. */
+  private resize(duration: Fraction) {
+    const fitted = this.fitGrid(this.cursor, duration);
+    if (!fitted) { this.message = `${duration.num}/${duration.den} needs a line resolution over ${MAX_RESOLUTION}`; return false; }
+    const start = { ...this.cursor };
+    const value = this.cellValue(start);
+    const touched = this.clearFrom(start);
+    this.line(start).cells[start.cell] = value;
+    const cut = this.extend(start, duration.num / duration.den);
+    for (const m of touched) if (m !== start.measure) this.prune(m, start.stream);
+    this.message = cut ? 'shortened: no room further on' : '';
+    return true;
+  }
+
+  /**
+   * Makes a note starting at `start` and lasting `duration` end on its line's grid: where it ends
+   * between cells, that measure's line takes the least finer resolution that has the end (a
+   * multiple of its own, so its notes keep their times). Returns `start` (its cell re-counted if
+   * its own line was re-cut), or undefined when that would take a resolution over 96.
+   */
+  private fitGrid(start: Cursor, duration: Fraction): Cursor | undefined {
+    const r = this.resolutionOf(start);
+    // The end, in measures from the start's measure: (cell·den + num·r) / (r·den).
+    const top = start.cell * duration.den + duration.num * r;
+    const bottom = r * duration.den;
+    const whole = Math.floor(top / bottom);
+    const rest = top - whole * bottom;
+    if (rest === 0) return start;
+    const index = start.measure + whole;
+    while (index >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
+    this.ensureLine(index, start.stream, start.line);
+    const measure = this.measure(index);
+    const line = this.stream(index, start.stream).lines[start.line];
+    const own = lineResolution(measure, line);
+    const need = lcm(own, bottom / gcd(rest, bottom));
+    if (need === own) return start;
+    if (need > MAX_RESOLUTION) return undefined;
+    line.cells = place(segments(line, own), need);
+    if (need === measure.resolution) delete line.resolution;
+    else line.resolution = need;
+    if (index !== start.measure) return start;
+    const c = this.cursor;
+    if (c.measure === index && c.stream === start.stream && c.line === start.line) this.cursor = { ...c, cell: Math.round(c.cell * need / own) };
+    const cell = Math.round(start.cell * need / own);
+    // Re-cutting stretched the start's own cell over the finer cells: its length is set afresh.
+    for (let k = cell + 1; k < need && line.cells[k] === 'hold'; k++) line.cells[k] = null;
+    return { ...start, cell };
   }
 
   // ── Frames ───────────────────────────────────────────────────────────────
@@ -1218,11 +1272,10 @@ export class Editor {
     this.message = '';
   }
 
-  /** Escape: forget a half-typed octave, width or insert. */
+  /** Escape: forget a half-typed octave or insert. */
   cancelPrefix() {
     this.pendingInsert = false;
     this.pendingOctave = false;
-    this.pendingWidth = null;
     this.message = '';
   }
 }
