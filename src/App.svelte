@@ -22,7 +22,7 @@
   import { instruments } from './lib/audio/instruments';
   import type { InstrumentDefinition } from './lib/audio/types';
   import { clampMargin, loadMargins, saveMargins, type Side } from './lib/margins';
-  import { clampKeyBorder, clampLine, loadKeyBorder, loadLineWidths, saveKeyBorder, saveLineWidths, type LineWidths } from './lib/sheet/lines';
+  import { clampKeyBorder, clampLines, loadKeyBorder, loadLineWidths, saveKeyBorder, saveLineWidths, type LineWidths } from './lib/sheet/lines';
   import { isBoolean, isString, readPref, writePref } from './lib/preferences';
 
   // Every user setting is read from, and written to, permanent browser storage.
@@ -353,7 +353,7 @@
   }
 
   function setLineWidth(line: keyof LineWidths, value: number) {
-    lineWidths = { ...lineWidths, [line]: clampLine(value) };
+    lineWidths = { ...lineWidths, [line]: clampLines(line, value) };
     saveLineWidths(lineWidths);
   }
 

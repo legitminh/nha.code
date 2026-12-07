@@ -60,10 +60,12 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
   expect(await notes(page)).toEqual(['3@72/0', 'a@79/0', 'b@80/0']);
   await expect(editor.locator('.hold')).toHaveCount(1);
   await expect(page.locator('.editor-streams')).toHaveAttribute('data-measures', '2');
-  // h and l step the denominator: 1/5 and back to 1/4.
+  // h and l step the numerator (the denominator is only set with w): 1/4 is the shortest, l makes 2/4.
   await type(page, 'h');
-  await expect(editor).toHaveAttribute('data-duration', '1/5');
+  await expect(editor).toHaveAttribute('data-duration', '1/4');
   await type(page, 'l');
+  await expect(editor).toHaveAttribute('data-duration', '2/4');
+  await type(page, 'h');
   await expect(editor).toHaveAttribute('data-duration', '1/4');
   // While the editor has the keyboard, app shortcuts (k toggles the keyboard pane) do not fire: k raises the octave.
   await type(page, 'k');
@@ -97,19 +99,17 @@ test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k 
   await type(page, 'k');
   expect(await notes(page)).toEqual(['3@72/0', '6@87/1']);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '4');
-  // w 1 2 makes the selected note a half; l and h step its denominator: a whole, then a half again.
+  // l and h step the selected note's numerator: 2/4, 3/4, then 2/4 again.
   const duration = page.locator('[data-field="duration"]');
   const holds = page.locator('.editor-stream .hold');
-  await type(page, 'w');
-  await enterNumber(page, '1');
-  await enterNumber(page, '2');
-  await expect(duration).toHaveAttribute('data-value', '1/2');
+  await type(page, 'l');
+  await expect(duration).toHaveAttribute('data-value', '2/4');
   await expect(holds).toHaveCount(1);
   await type(page, 'l');
-  await expect(duration).toHaveAttribute('data-value', '1/1');
-  await expect(holds).toHaveCount(3);
+  await expect(duration).toHaveAttribute('data-value', '3/4');
+  await expect(holds).toHaveCount(2);
   await type(page, 'h');
-  await expect(duration).toHaveAttribute('data-value', '1/2');
+  await expect(duration).toHaveAttribute('data-value', '2/4');
   await expect(holds).toHaveCount(1);
   // w 3 4 sets it to three quarters.
   await type(page, 'w');

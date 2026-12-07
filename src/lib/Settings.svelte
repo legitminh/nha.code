@@ -4,7 +4,7 @@
   import { parseOctaveRange } from './notes';
   import type { TextDirection } from './sheet/layout';
   import { MARGIN_MAX, MARGIN_STEP, SIDES, type Margins, type Side } from './margins';
-  import { KEY_BORDER_MAX, LINE_MAX, LINE_MIN, LINE_STEP, type LineWidths } from './sheet/lines';
+  import { KEY_BORDER_MAX, LINE_MAX, LINE_MIN, LINE_STEP, UNDIVIDED_MAX, UNDIVIDED_MIN, type LineWidths } from './sheet/lines';
   import BoxInput from './BoxInput.svelte';
   import { REPEAT_MODES, REPEAT_NAMES, type RepeatMode } from './sheet/repeats';
   import { HOLD_NAMES, HOLD_SYMBOLS, type HoldSymbol } from './sheet/Hold.svelte';
@@ -64,7 +64,7 @@
   const holdChoices = $derived(HOLD_SYMBOLS.map((symbol) => ({
     id: symbol, label: `${HOLD_NAMES[symbol]}${symbol === holdSymbol ? ' ✓' : ''}`, on_select: () => onholdsymbol(symbol),
   })));
-  const LINES = [['origin', 'origin line'], ['octave', 'octave lines']] as const;
+  const LINES = [['origin', 'origin line'], ['octave', 'octave lines'], ['measure', 'measure lines'], ['subdivision', 'subdivision lines']] as const;
   let lower = $state(0);
   let upper = $state(8);
   let rangeError = $state('');
@@ -162,6 +162,8 @@
             <BoxInput label={name} value={lineWidths[line]} min={LINE_MIN} max={LINE_MAX} step={LINE_STEP}
               onchange={(value) => online(line, value)} />
           {/each}
+          <BoxInput label="max undivided cells" value={lineWidths.undivided} min={UNDIVIDED_MIN} max={UNDIVIDED_MAX} step={1}
+            onchange={(value) => online('undivided', value)} />
           </div>
         {/snippet}
       </SubKeyframe>

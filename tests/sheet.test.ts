@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { digitOf, layoutMeasure, layoutStreams, layoutSystems, octaveOf, stackStream, stream } from '../src/lib/sheet/layout.ts';
+import { digitOf, layoutMeasure, subdivisionLines, subdivisions, layoutStreams, layoutSystems, octaveOf, stackStream, stream } from '../src/lib/sheet/layout.ts';
 import type { SongMeasure, SongNote } from '../src/lib/sheet/types.ts';
 
 /** Stacks one measure as a stream with digit row 10, modifier room 5 and line gap 1. */
@@ -362,4 +362,19 @@ test('a note held across the barline keeps its row: its holds in the next measur
     assert.equal(stacked.tops.get(tied), stacked.tops.get(head));
     assert.ok(stacked.tops.get(head)! > stacked.tops.get(stream.measures[0].notes.find((note) => note.midi === midi(6))!)!);
   }
+});
+
+test('subdivision lines split a measure by smallest prime factors while a part has more cells than allowed', () => {
+  assert.deepEqual(subdivisions(4, 4), []);
+  assert.deepEqual(subdivisions(6, 4), [{ cell: 3, segments: 2 }]);
+  const thirty = subdivisions(30, 4);
+  assert.deepEqual(thirty.slice(0, 5), [{ cell: 15, segments: 2 }, { cell: 5, segments: 6 }, { cell: 10, segments: 6 }, { cell: 20, segments: 6 }, { cell: 25, segments: 6 }]);
+  // Then by 5: every other cell boundary, in 30 dashes.
+  assert.equal(thirty.length, 29);
+  assert.ok(thirty.slice(5).every((line) => line.segments === 30));
+  assert.deepEqual(subdivisions(12, 4).map((line) => [line.cell, line.segments]), [[6, 2], [3, 4], [9, 4]]);
+  assert.deepEqual(subdivisions(8, 8), []);
+  // Laid out: at the end of the frame before (8 cells, 4 at most undivided: one line, after frame 3).
+  const measure: SongMeasure = { number: '1', resolution: 8, notes: [] };
+  assert.deepEqual(subdivisionLines(layoutMeasure(measure), 4), [{ x: 4, segments: 2 }]);
 });

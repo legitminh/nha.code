@@ -5,7 +5,7 @@
   import type { InstrumentDefinition } from '../audio/types';
   import { Player } from '../sheet/player.svelte';
   import { DEFAULT_METRONOME, Metronome } from '../sheet/metronome.svelte';
-  import { layoutMarks, layoutSystems, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout, type TextDirection } from '../sheet/layout';
+  import { layoutMarks, layoutSystems, subdivisionLines, octaveOf, stackStream, widthOf, type MeasureLayout, type SheetNote, type StreamLayout, type TextDirection } from '../sheet/layout';
   import type { LineWidths } from '../sheet/lines';
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
@@ -261,6 +261,8 @@
   const CELL = $derived(min_box.value / 2);
   const ORIGIN = $derived(lineWidths.origin * min_box.value);
   const OCTAVE = $derived(lineWidths.octave * min_box.value);
+  const MEASURE = $derived(lineWidths.measure * min_box.value);
+  const SUBDIVISION = $derived(lineWidths.subdivision * min_box.value);
   const GAP = $derived(Math.max(4, min_box.value / 8, ORIGIN + 2, OCTAVE + 2));
   // Transposed sizes, as in the sheet: L is a display cell along the stream, P a digit's slot across it.
   const L = $derived(transposed ? ROW * .8 : CELL);
@@ -589,7 +591,12 @@
                   <g class="sheet-measure editor-measure" data-index={measure.index} transform={`translate(${xs[m]} 0)`}
                     onclick={(event) => clickMeasure(event, measure, hand)} role="presentation">
                     <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
-                    {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
+                    {#each subdivisionLines(measure, lineWidths.undivided) as division}
+                      <!-- A subdivision line: as many dashes as parts of the measure at its level. -->
+                      <line class="subdivision" data-segments={division.segments} x1={division.x * U} x2={division.x * U} y1="0" y2={height}
+                        stroke-width={SUBDIVISION} stroke-dasharray={`${height / (2 * division.segments - 1)} ${height / (2 * division.segments - 1)}`} />
+                    {/each}
+                    {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
                     {#if playhead && playhead.measure === measure && playhead.hand === hand}
                       <rect bind:this={playheadRect} class="editor-playhead" data-measure={measure.index} x={playhead.from * U} y="0"
                         width={(playhead.to - playhead.from) * U} {height} />
@@ -687,7 +694,8 @@
   .sheet-mark { fill: currentColor; font-size: calc(var(--min-box) * .8); font-family: var(--font-mono, ui-monospace, monospace); dominant-baseline: central; white-space: pre; }
   .octave-zero, .octave-line { stroke: currentColor; }
   .octave-glyph line { stroke-linecap: round; }
-  .barline { stroke: var(--tertiary); stroke-width: 1; }
+  .barline { stroke: var(--tertiary); }
+  .subdivision { stroke: var(--tertiary); }
   .measure-hit { fill: transparent; cursor: text; }
   .sheet-note {
     fill: currentColor;

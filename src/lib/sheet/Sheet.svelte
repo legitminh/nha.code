@@ -4,7 +4,7 @@
   import SideMarks from './SideMarks.svelte';
   import { ButtonPositional, Document, InputFrame, StaticButton, create_input_frame, input_frame_manager, min_box, must_view, type ScrollCamera } from '@legitminh/keyflow';
   import { expandSong, displayItems, type RepeatMode } from './repeats';
-  import { columnAt, layoutItems, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout, type TextDirection } from './layout';
+  import { columnAt, layoutItems, subdivisionLines, layoutMarks, layoutPedals, stackStream, widthOf, type SheetNote, type StackedStream, type StreamLayout, type TextDirection } from './layout';
   import type { Song } from './types';
   import { octaveLineColor } from '../colors';
 
@@ -72,6 +72,8 @@
   const CELL = $derived(min_box.value / 2);
   const ORIGIN = $derived(lineWidths.origin * min_box.value);
   const OCTAVE = $derived(lineWidths.octave * min_box.value);
+  const MEASURE = $derived(lineWidths.measure * min_box.value);
+  const SUBDIVISION = $derived(lineWidths.subdivision * min_box.value);
   const GAP = $derived(Math.max(4, min_box.value / 8, ORIGIN + 2, OCTAVE + 2));
 
   let song = $state<Song | undefined>();
@@ -395,7 +397,12 @@
                   <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"
                     width={U} {height} />
                 {/if}
-                {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} />{/if}
+                {#each subdivisionLines(measure, lineWidths.undivided) as division}
+                  <!-- A subdivision line: as many dashes as parts of the measure at its level. -->
+                  <line class="subdivision" data-segments={division.segments} x1={division.x * U} x2={division.x * U} y1="0" y2={height}
+                    stroke-width={SUBDIVISION} stroke-dasharray={`${height / (2 * division.segments - 1)} ${height / (2 * division.segments - 1)}`} />
+                {/each}
+                {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
                 {#if measure.repeat?.start}
                   <!-- Traditional repeat sign: thick line, thin line, two dots. -->
                   <g class="repeat-sign" data-repeat="start">
@@ -525,7 +532,8 @@
   .sheet-mark-part[data-kind='words'] { font-style: italic; }
   .hairpin { stroke: currentColor; stroke-width: 1.5; }
   .octave-zero, .octave-line { stroke: currentColor; }
-  .barline { stroke: var(--tertiary); stroke-width: 1; }
+  .barline { stroke: var(--tertiary); }
+  .subdivision { stroke: var(--tertiary); }
   .measure-hit { fill: transparent; }
   .sheet-measure.seekable { cursor: pointer; }
   .sheet-measure.seekable:hover .measure-hit { fill: var(--tertiary); fill-opacity: .08; }

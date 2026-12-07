@@ -92,21 +92,23 @@ test('o then a digit sets the octave; j and k step it', () => {
   assert.equal(editor.octave, 5);
 });
 
-test('notes last the duration: 1/4 of a measure at first; h and l step its denominator', () => {
+test('notes last the duration: 1/4 of a measure at first; h and l step its numerator', () => {
   const editor = new Editor(newProject());
   assert.deepEqual(editor.duration, { num: 1, den: 4 });
   editor.setDuration(2, 4);
+  assert.deepEqual(editor.duration, { num: 2, den: 4 });  // kept as written
   assert.equal(editor.widthCells(4), 2);
-  // A half note: Enter goes one step on, 1 over the duration's denominator: a half.
+  // A half note: Enter goes one step on, 1 over the denominator (a quarter), onto its dash.
   type(editor, '3 .');
   assert.equal(text(editor), '3-..');
-  assert.equal(editor.project.measures[0].resolution, 2);  // halves need only 2 cells
-  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 1]);
-  editor.setDuration(1, 4);
-  editor.shiftWidth(-1);  // h: shorter
-  assert.deepEqual(editor.duration, { num: 1, den: 5 });
-  editor.shiftWidth(1); editor.shiftWidth(1);  // l: longer
-  assert.deepEqual(editor.duration, { num: 1, den: 3 });
+  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [1, 1]);
+  editor.shiftWidth(1);  // l: longer
+  assert.deepEqual(editor.duration, { num: 3, den: 4 });
+  editor.shiftWidth(-1); editor.shiftWidth(-1);  // h: shorter
+  assert.deepEqual(editor.duration, { num: 1, den: 4 });
+  editor.shiftWidth(-1);
+  assert.deepEqual(editor.duration, { num: 1, den: 4 });
+  assert.match(editor.message, /shortest/);
 });
 
 test('a duration is a fraction of measures; each measure takes the grid its notes need', () => {
@@ -115,7 +117,7 @@ test('a duration is a fraction of measures; each measure takes the grid its note
   editor.setDuration(3, 4);
   assert.equal(editor.widthCells(4), 3);
   editor.setDuration(2, 2);
-  assert.deepEqual(editor.duration, { num: 1, den: 1 });
+  assert.deepEqual(editor.duration, { num: 2, den: 2 });  // kept as written
   // Triplets: Enter steps a third; the measure has 3 cells.
   editor.setDuration(1, 3);
   type(editor, '3 . 4 . 5');
@@ -300,32 +302,29 @@ test('j and k move the selected note by an octave, keeping pitch order; at the e
   assert.deepEqual([0, 1, 2].map((line) => midis(editor, 0, line)[0]), [pitchOf(4, 3), pitchOf(4, 5), pitchOf(4, 7)]);
 });
 
-test('h and l step the denominator of the selected note, which becomes the default; the measure follows its grid', () => {
+test('h and l step the numerator of the selected note, counted in the default denominator; the measure follows its grid', () => {
   const editor = new Editor(newProject());
   const resolution = () => editor.project.measures[0].resolution;
   type(editor, '3');
   editor.nodeStep(-1);  // on the 3
-  editor.shiftWidth(-1);  // h: 1/4 → 1/5: the measure goes to 5
-  assert.deepEqual(editor.noteDuration(), { num: 1, den: 5 });
-  assert.deepEqual(editor.duration, { num: 1, den: 5 });  // the default too
-  assert.equal(resolution(), 5);
-  assert.equal(text(editor), '3---' + '.'.repeat(16));
-  editor.shiftWidth(1);  // l: back to 1/4, and the measure to 4
-  assert.equal(text(editor), '3...');
-  editor.shiftWidth(1);  // 1/3: 3
+  editor.shiftWidth(1);  // l: 1/4 → 2/4
+  assert.deepEqual(editor.noteDuration(), { num: 1, den: 2 });
+  assert.deepEqual(editor.duration, { num: 2, den: 4 });  // the default too
+  assert.equal(text(editor), '3-..');
+  editor.shiftWidth(1); editor.shiftWidth(1); editor.shiftWidth(1);  // 5/4: over the barline
+  assert.equal(text(editor, 1), '-...');
+  editor.shiftWidth(-1);  // h: 4/4
+  assert.equal(text(editor, 1), '....');
+  // A denominator of 3 (w): the note is counted in thirds, the measure takes 3 cells.
+  editor.setDuration(1, 3);
   assert.equal(resolution(), 3);
-  assert.equal(text(editor), '3---' + '.'.repeat(8));
-  editor.shiftWidth(1);
-  editor.shiftWidth(1);
+  editor.shiftWidth(1);  // 2/3
+  assert.deepEqual(editor.noteDuration(), { num: 2, den: 3 });
+  assert.equal(text(editor), '3-------....');
+  // A note that is no whole number of steps goes to the nearest step on that side.
+  editor.duration = { num: 1, den: 2 };
+  editor.shiftWidth(1);  // 2/3 is 1.33 halves: from 1 up to 2 halves
   assert.deepEqual(editor.noteDuration(), { num: 1, den: 1 });
-  editor.shiftWidth(1);
-  assert.match(editor.message, /w sets a longer duration/);
-  editor.setDuration(3, 2);  // w: over the barline
-  assert.deepEqual(editor.noteDuration(), { num: 3, den: 2 });
-  assert.equal(text(editor, 1), '--..');
-  editor.nodeStep(1);  // the end of the frame: h and l step the default
-  editor.shiftWidth(-1);
-  assert.deepEqual(editor.duration, { num: 1, den: 1 });  // 3/3, in lowest terms
 });
 
 test('arrows move like in a text document, skipping dashes', () => {

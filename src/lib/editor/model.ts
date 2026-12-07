@@ -462,7 +462,8 @@ export class Editor {
     if (!(n >= 1 && d >= 1)) { this.message = 'a duration is at least 1/96'; return; }
     if (d > MAX_RESOLUTION) { this.message = `the denominator goes up to ${MAX_RESOLUTION}`; return; }
     if (n / d > MAX_WIDTH_MEASURES) { this.message = `a duration is at most ${MAX_WIDTH_MEASURES} measures`; return; }
-    const duration = reduce(n, d);
+    // Kept as written: the denominator is the user's (it sets the step), so 2/4 stays 2/4.
+    const duration = { num: n, den: d };
     const note = !!this.selected();
     if (note && !this.resize(duration)) return;
     this.duration = duration;
@@ -470,15 +471,19 @@ export class Editor {
   }
 
   /**
-   * h / l: the denominator one up (shorter) or down (longer): 1/4 → 1/5 or 1/3. On a note, of
-   * that note's duration (which becomes the default); at the end of a frame, of the default.
+   * h / l: the numerator one down (shorter) or up (longer), in the duration's denominator (only w
+   * sets that): 2/4 → 1/4 or 3/4. On a note, of that note's duration counted in the default's
+   * denominator (which becomes the default); at the end of a frame, of the default.
    */
   shiftWidth(by: number) {
     this.pendingOctave = false;
-    const base = this.noteDuration() ?? this.duration;
-    const den = base.den - by;
-    if (den < 1) { this.message = `${base.num}/1: w sets a longer duration`; return; }
-    this.setDuration(base.num, den);
+    const { den } = this.duration;
+    const note = this.noteDuration();
+    const count = note ? note.num * den / note.den : this.duration.num;
+    // A note that is no whole number of steps: from the nearest step on that side.
+    const num = (by > 0 ? Math.floor(count + EPSILON) : Math.ceil(count - EPSILON)) + by;
+    if (num < 1) { this.message = `1/${den} is the shortest: w sets a finer denominator`; return; }
+    this.setDuration(num, den);
   }
 
   /** The selected note's duration in measures (across barlines), lowest terms. */

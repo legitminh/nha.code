@@ -248,8 +248,15 @@ The sheet has no stave; it only shows which key is pressed when:
   direction, as long as it fits in the view. A segment the view cuts off shows at half opacity (Keyflow's
   must_view default), a hint of which one paging anchors next; it fades in with the page turn,
   reaching full opacity as it settles at the start of the view.
-- **Sheet pane → Origin line / Octave lines** are number fields for the origin line and octave line
-  stroke widths, in min-box units (0.01–0.25; defaults 0.06 and 0.03).
+- **Sheet pane → Origin line / Octave lines / Measure lines / Subdivision lines** are number fields
+  for those lines' stroke widths, in min-box units (0.01–0.25; defaults 0.06, 0.03, 0.02 and 0.01).
+- **Subdivision lines** split long measures, in the sheet and the editor. **Sheet pane → Max
+  undivided cells** (default 4, at least 3) is how many cells may follow each other with no line
+  between them. While a part of a measure holds more cells than that, it is split by its smallest
+  prime factor: 6 cells split once into 3 + 3; 30 cells split by 2 (a line at 15), then by 3 (lines
+  at 5, 10, 20, 25), then by 5 (a line at every other cell). Each line is dashed, in as many dashes
+  as parts of the measure at its level (2 at 15/30, 6 at 5/30, 30 for the finest), in every
+  stream of the system (two hands: twice the lines).
 - The sheet sits in Keyflow's `Document`. **Sheet pane → Lockstep scrolling** switches
   between native scrolling and Keyflow's lockstep paging (wheel, swipe, or the ↓/↑
   buttons move one page, landing on a stream's top). Keyflow remembers the mode.
@@ -345,8 +352,10 @@ there), where new notes go.
 - The **duration** is a fraction of measures, 1/4 at first. **w** asks for its numerator, then
   its denominator (**w 3** Enter **4** Enter is 3/4; up to 16 measures, denominators up to 96). With
   the cursor on a note it sets that note's duration too; either way it becomes the duration of new
-  notes. **h** and **l** (shorter, longer) step the denominator up or down by one (1/4 → 1/5 or
-  1/3), of the selected note's duration when on a note (which then becomes the default). The
+  notes. The duration is kept as written (2/4 stays 2/4): only **w** sets the denominator. **h** and
+  **l** (shorter, longer) step the numerator down or up by one (2/4 → 1/4 or 3/4; 1 at least), of
+  the selected note's duration counted in that denominator when on a note (which then becomes the
+  default). The
   measures the note covers take the finer grid it needs (up to 96 cells). A note runs on across barlines and is never cut short: a note already further
   along its line moves up a line.
 - The editor's number fields open showing their number selected, so typing replaces it; Enter

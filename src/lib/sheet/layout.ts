@@ -102,6 +102,44 @@ export function digitOf(midi: number): string {
   return ((((midi - A0) % 12) + 12) % 12).toString(16);
 }
 
+/**
+ * Subdivision lines of a measure of `resolution` cells: while a part holds more than `undivided`
+ * cells, it is split by its smallest prime factor. Each new line is at a cell boundary no coarser
+ * level took, and `segments` is how many parts the measure is split into at its level (a line is
+ * drawn as that many dashes). 30 cells, 4 at most undivided: 15 (2 dashes), then 5, 10, 20 and 25
+ * (6), then every other cell (30).
+ */
+export function subdivisions(resolution: number, undivided: number): { cell: number; segments: number }[] {
+  const out: { cell: number; segments: number }[] = [];
+  const taken = new Set<number>();
+  let part = resolution;
+  let segments = 1;
+  while (part > Math.max(1, undivided)) {
+    let prime = 2;
+    while (part % prime) prime++;
+    part /= prime;
+    segments *= prime;
+    for (let cell = part; cell < resolution; cell += part) if (!taken.has(cell)) { taken.add(cell); out.push({ cell, segments }); }
+  }
+  return out;
+}
+
+/**
+ * Where a laid-out measure's subdivision lines go, in columns from its start: at the end of the
+ * frame before each subdivided cell (so grace columns stay with the frame they lead into). A short
+ * measure keeps the full measure's divisions: a pickup's frames are the end of a full measure.
+ */
+export function subdivisionLines(measure: MeasureLayout, undivided: number): { x: number; segments: number }[] {
+  if (measure.section) return [];
+  const frames = measure.columnOf.length - 1;
+  const missing = Math.max(0, measure.resolution - frames);
+  const pickup = missing > 0 && measure.deleted[0] === 0;
+  return subdivisions(measure.resolution, undivided).flatMap(({ cell, segments }) => {
+    const frame = pickup ? cell - missing : cell;
+    return frame > 0 && frame < frames ? [{ x: measure.columnOf[frame - 1] + 1, segments }] : [];
+  });
+}
+
 /** The column a position falls in; `offset` is the fraction of a measure from the measure's start. */
 export function columnAt(measure: MeasureLayout, offset: number): number {
   const frame = Math.max(0, Math.min(measure.columnOf.length - 2, Math.floor(offset * measure.resolution + 1e-9)));
