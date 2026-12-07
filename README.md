@@ -395,6 +395,17 @@ Everything else:
   (f is rounded to 2 decimal places). An f marks only a change: setting the f already in effect
   removes that measure's marking, and a later marking that no longer changes anything goes too.
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
+- **t** opens the **timeframe** menu:
+  - **add grace frame** adds a timeframe for grace notes just before the cursor's frame (in the
+    cursor's stream) and puts the cursor in it. Its notes are typed like a chord and sound
+    together, so quickly before the moment that they take no time; several grace frames before
+    one moment play one after another. **Left**/**Right** go through grace frames like other
+    frames; an empty one left behind is removed, and backspace in an empty one removes it.
+  - **delete grace frame** removes the cursor's grace frame with its notes.
+  - **skip / unskip this frame**: a skipped frame (the cursor's, up to the next frame) takes no
+    time, so the measure is that much shorter. It is drawn with the tall cross of a missing frame
+    in every stream. Only a frame where no note starts can be skipped (a note held through it is
+    fine), and nothing is written into a skipped frame until it is unskipped.
 - **Streams** are organized in **folders**. A new project has the left and right hands (left
   above right) in a root folder; the cursor starts in the right hand. Each shown stream is drawn
   as its own stream, top to bottom in folder order (reversed with Order: inverted). **s** opens
@@ -436,6 +447,10 @@ editor stream that is not a hand names it in `stream`; the song's `streams` keep
 tree of folders and streams (names, order, hidden, muted, volume), and playback mutes and scales
 notes by it. `levels.<stream>` (`levels.right`, `levels.left`, …) list a measure's lines' own
 resolutions (0 for the measure's); a note on such a line counts its cells in that resolution. `marks`, `pedals` and `rates` may sit between cells.
+A grace note may name its `graceFrame` (its frame's place among the grace frames before its
+moment; notes of one frame sound together, frames in order), and `graceFrames` (`{at, stream,
+count}`) keeps room for grace frames that have no notes yet. `skips` (`{at, len}` in cells) are
+skipped frames: they take no time, so the measure is that much shorter.
 `time` only groups the metronome's clicks into beats. `scripts/measure_format.py` documents the
 format and converts the older tick-based form (`python3 scripts/measure_format.py src/songs/*.json`);
 both song importers write version 2.

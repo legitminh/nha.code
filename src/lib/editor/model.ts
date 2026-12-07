@@ -22,13 +22,19 @@ export type Cell = { midi: number; art?: SongNote['art'] } | 'hold' | null;
 /** Names one cell of the project, for marking cells (see writeLive). */
 export const cellKey = (cursor: Cursor) => `${cursor.measure}:${cursor.stream}:${cursor.line}:${cursor.cell}`;
 export type Line = { resolution?: number; cells: Cell[] };
+/** A grace frame: notes (MIDI, low to high) sounding together, quickly, just before the cell `at` of its measure. */
+export type GraceFrame = { at: number; notes: number[] };
 export type Stream = { lines: Line[] };
 export type EditorMeasure = {
   resolution: number;
   f?: number;
   streams: Record<StreamId, Stream>;
+  /** Skipped frames: cells (from `at`, `len` long) that take no time, shortening the measure. */
+  skips?: { at: number; len: number }[];
+  /** Each stream's grace frames, by cell and then in order (the frames before one cell play one after another). */
+  graces?: Record<StreamId, GraceFrame[]>;
   /** Parts of an imported measure the editor keeps but does not edit (markings, pedals, grace notes…). */
-  extra?: Partial<Omit<SongMeasure, 'number' | 'resolution' | 'f' | 'notes' | 'levels'>> & { graces?: SongNote[] };
+  extra?: Partial<Omit<SongMeasure, 'number' | 'resolution' | 'f' | 'notes' | 'levels' | 'graceFrames' | 'skips'>>;
 };
 export type Project = { title: string; streams: StreamFolder; measures: EditorMeasure[] };
 export type Cursor = { measure: number; stream: StreamId; line: number; cell: number };
@@ -99,7 +105,7 @@ function place(items: Segment[], resolution: number): Cell[] {
   return cells;
 }
 
-const TIDIED = ['typeNote', 'replace', 'write', 'writeKey', 'next', 'backspace', 'clear', 'setDuration', 'shiftWidth',
+const TIDIED = ['toggleSkip', 'addGraceFrame', 'deleteGraceFrame', 'typeNote', 'replace', 'write', 'writeKey', 'next', 'backspace', 'clear', 'setDuration', 'shiftWidth',
   'frameStep', 'nodeStep', 'jump', 'pick', 'selectStream', 'deleteNode', 'addStream', 'addMeasure', 'deleteMeasure', 'writePlayed', 'writeLive', 'placeCursor'] as const;
 
 export class Editor {
@@ -114,6 +120,11 @@ export class Editor {
   get width() { return this.duration.num / this.duration.den; }
   /** `i` was pressed: the next note key inserts a new note at the cursor instead of replacing the selected one. */
   pendingInsert = false;
+  /**
+   * In a grace frame: its index among the cursor's stream's grace frames before the cursor's cell
+   * (cursor.line is then the place among its notes, the slot on top being their count).
+   */
+  grace: number | undefined;
   /** A short note about the last command (why it did nothing, what it changed). */
   message = '';
 
@@ -157,8 +168,12 @@ export class Editor {
   measure(index = this.cursor.measure) { return this.project.measures[index]; }
   stream(index = this.cursor.measure, stream = this.cursor.stream) { return this.measure(index).streams[stream]; }
   line(cursor = this.cursor) { return this.stream(cursor.measure, cursor.stream).lines[cursor.line]; }
-  resolutionOf(cursor = this.cursor) { return lineResolution(this.measure(cursor.measure), this.line(cursor)); }
-  cellValue(cursor = this.cursor): Cell { return this.line(cursor).cells[cursor.cell] ?? null; }
+  resolutionOf(cursor = this.cursor) {
+    // In a grace frame the cursor's line counts grace notes: the measure's grid then.
+    const line = this.line(cursor);
+    return line ? lineResolution(this.measure(cursor.measure), line) : this.measure(cursor.measure).resolution;
+  }
+  cellValue(cursor = this.cursor): Cell { return this.line(cursor)?.cells[cursor.cell] ?? null; }
   /** Where the cursor's cell starts and ends, as fractions of the measure. */
   span(cursor = this.cursor): [number, number] {
     const r = this.resolutionOf(cursor);
@@ -253,6 +268,7 @@ export class Editor {
 
   /** The note starting under the cursor: the selected note (none at the end of a frame or on a dash). */
   selected() {
+    if (this.grace !== undefined) return undefined;
     const cell = this.cellValue();
     return cell && cell !== 'hold' ? cell : undefined;
   }
@@ -262,6 +278,11 @@ export class Editor {
    * At the end of a frame, or after `i`, writes a new note in the current octave (see write).
    */
   typeNote(value: number) {
+    const frame = this.graceFrame();
+    if (frame) {
+      const selected = frame.notes[this.cursor.line];
+      return this.graceWrite(pitchOf(selected !== undefined && !this.pendingInsert ? octaveOfMidi(selected) : this.octave, value));
+    }
     const note = this.selected();
     if (note && !this.pendingInsert) return this.replace(pitchOf(octaveOfMidi(note.midi), value));
     // At the end of a frame the note keeps the octave and goes where its pitch belongs among the
@@ -282,6 +303,7 @@ export class Editor {
 
   /** The selected note becomes `midi` (moved by octaves to keep the lines in pitch order). */
   replace(midi: number) {
+    if (this.graceFrame()) return this.graceWrite(midi);
     this.pendingOctave = false;
     this.pendingInsert = false;
     const note = this.selected();
@@ -309,6 +331,7 @@ export class Editor {
   write(midi: number) {
     this.pendingOctave = false;
     this.pendingInsert = false;
+    if (this.skipAt(this.cursor.measure, this.span()[0])) { this.message = 'this frame is skipped: unskip it first (t)'; return undefined; }
     const at = { ...this.cursor };
     const [moment] = this.span(at);
     if (this.cellValue(at) !== null && !this.shiftUp(at.measure, at.stream, moment, at.line)) {
@@ -339,6 +362,7 @@ export class Editor {
    */
   writeKey(midi: number) {
     this.octave = octaveOfMidi(midi);
+    if (this.graceFrame()) return this.graceWrite(midi);
     if (this.selected() && !this.pendingInsert) return this.replace(midi);
     if (!this.pendingInsert) this.relocate(midi + .5);
     return this.write(midi);
@@ -369,8 +393,10 @@ export class Editor {
   next() {
     this.pendingOctave = false;
     this.pendingInsert = false;
-    const target = this.nextFrame(false);
-    this.placeCursor(target.measure, target.at);
+    const target = this.stepFrame(1, false)!;
+    // Like Enter in text: on top of the next frame.
+    if (target.grace !== undefined) this.enterGrace(target.measure, target.at, target.grace, Infinity);
+    else this.placeCursor(target.measure, target.at);
     this.message = '';
   }
 
@@ -384,6 +410,14 @@ export class Editor {
   backspace() {
     this.pendingOctave = false;
     this.pendingInsert = false;
+    const frame = this.graceFrame();
+    if (frame) {
+      // The grace note below the cursor; on an empty grace frame, the frame itself.
+      if (this.cursor.line > 0) { frame.notes.splice(this.cursor.line - 1, 1); this.cursor = { ...this.cursor, line: this.cursor.line - 1 }; this.message = ''; }
+      else if (!frame.notes.length) this.deleteGraceFrame();
+      else this.message = 'nothing to delete';
+      return;
+    }
     const { measure, stream, line } = this.cursor;
     const [at] = this.span();
     const starts = this.startsAt(measure, stream, at);
@@ -417,6 +451,8 @@ export class Editor {
 
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
+    const frame = this.graceFrame();
+    if (frame) { frame.notes.splice(this.cursor.line, 1); return; }
     const touched = this.clearFrom(this.cursor);
     for (const m of touched) if (m !== this.cursor.measure) this.prune(m, this.cursor.stream);
   }
@@ -430,6 +466,16 @@ export class Editor {
   /** j / k: the selected note an octave down or up; at the end of a frame, the octave for new notes. */
   shiftOctave(by: number) {
     this.pendingOctave = false;
+    const frame = this.graceFrame();
+    const graceNote = frame?.notes[this.cursor.line];
+    if (frame && graceNote !== undefined) {
+      const pitch = graceNote + 12 * by;
+      if (pitch < A0 || pitch > MAX_MIDI) { this.message = 'no room: the keyboard ends there'; return; }
+      frame.notes.splice(this.cursor.line, 1);
+      this.cursor = { ...this.cursor, line: this.graceInsert(frame, pitch) };
+      this.message = `octave ${octaveOfMidi(pitch)}`;
+      return;
+    }
     if (this.selected()) { this.moveNoteOctave(by); return; }
     this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
     this.message = `octave ${this.octave}`;
@@ -545,6 +591,156 @@ export class Editor {
     // Re-cutting stretched the start's own cell over the finer cells: its length is set afresh.
     for (let k = cell + 1; k < need && line.cells[k] === 'hold'; k++) line.cells[k] = null;
     return { ...start, cell };
+  }
+
+  // ── Skipped frames ───────────────────────────────────────────────────────
+  //
+  // A skipped frame takes no time: the measure is that much shorter (drawn with a tall cross).
+
+  /** The skip a moment of a measure falls in, if any. */
+  skipAt(measure: number, at: number) {
+    const target = this.measure(measure);
+    const r = target?.resolution ?? 1;
+    return target?.skips?.find((skip) => at >= skip.at / r - EPSILON && at < (skip.at + skip.len) / r - EPSILON);
+  }
+
+  /**
+   * The timeframe tool's "skip / unskip this frame": the cursor's frame (up to the next frame)
+   * takes no time, or, in a skipped frame, takes its time again. Only a frame where no note
+   * starts can be skipped (notes held through it are fine).
+   */
+  toggleSkip() {
+    this.pendingOctave = false;
+    this.pendingInsert = false;
+    const { measure } = this.cursor;
+    const [at] = this.span();
+    const target = this.measure(measure);
+    const existing = this.skipAt(measure, at);
+    if (existing) {
+      target.skips!.splice(target.skips!.indexOf(existing), 1);
+      if (!target.skips!.length) delete target.skips;
+      this.message = 'frame unskipped';
+      return;
+    }
+    const next = this.nextFrame();
+    const end = next.measure > measure ? 1 : next.at;
+    // Notes or grace frames starting there (any stream) would have no time to sound.
+    const starts = Object.keys(target.streams).some((stream) =>
+      this.starts(measure, stream).some((s) => s >= at - EPSILON && s < end - EPSILON)
+      || (target.graces?.[stream] ?? []).some((frame) => frame.at / target.resolution >= at - EPSILON && frame.at / target.resolution < end - EPSILON));
+    if (starts) { this.message = 'only a frame where no note starts can be skipped'; return; }
+    const skipped = (target.skips ?? []).reduce((sum, skip) => sum + skip.len / target.resolution, 0);
+    if (skipped + end - at > 1 - EPSILON) { this.message = 'a measure keeps some time: delete it instead (md)'; return; }
+    const r = lcm(target.resolution, lcm(denominatorOf(at), denominatorOf(end)));
+    if (r !== target.resolution) this.regrid(measure, r);
+    const R = this.measure(measure).resolution;
+    (target.skips ??= []).push({ at: Math.round(at * R), len: Math.round((end - at) * R) });
+    target.skips.sort((a, b) => a.at - b.at);
+    this.message = 'frame skipped: it takes no time';
+  }
+
+  // ── Grace frames ─────────────────────────────────────────────────────────
+  //
+  // A grace frame is a timeframe of its own just before a moment of a stream, for grace notes:
+  // its notes sound together, so quickly that they take no time. The frames before one moment
+  // play one after another. The cursor goes through them like other frames, before their moment.
+
+  /** The grace frames of a stream before a moment (fraction of the measure), in order. */
+  gracesAt(measure: number, stream: StreamId, at: number) {
+    const r = this.measure(measure)?.resolution ?? 1;
+    return (this.measure(measure)?.graces?.[stream] ?? []).filter((frame) => Math.abs(frame.at / r - at) < EPSILON);
+  }
+
+  /** The grace frame the cursor is in, if any. */
+  graceFrame(): GraceFrame | undefined {
+    if (this.grace === undefined) return undefined;
+    return this.gracesAt(this.cursor.measure, this.cursor.stream, this.span()[0])[this.grace];
+  }
+
+  /** Puts the cursor in grace frame `index` before a moment, at a place among its notes (counted from the bottom). */
+  private enterGrace(measure: number, at: number, index: number, line: number) {
+    this.placeAt(measure, at, 0);
+    this.grace = index;
+    const frame = this.graceFrame()!;
+    this.cursor = { ...this.cursor, line: Math.max(0, Math.min(frame.notes.length, line)) };
+    this.message = `grace frame ${index + 1}`;
+  }
+
+  /** Puts a pitch into a grace frame in pitch order; returns its place. */
+  private graceInsert(frame: GraceFrame, midi: number) {
+    let place = frame.notes.findIndex((note) => note > midi);
+    if (place < 0) place = frame.notes.length;
+    frame.notes.splice(place, 0, midi);
+    return place;
+  }
+
+  /**
+   * A note into the cursor's grace frame: it replaces the selected grace note (after i, or on the
+   * slot on top, it is added). The notes stay in pitch order; the cursor waits just after a new
+   * note, and stays on a replaced one.
+   */
+  private graceWrite(midi: number) {
+    const frame = this.graceFrame()!;
+    const replacing = frame.notes[this.cursor.line] !== undefined && !this.pendingInsert;
+    this.pendingOctave = false;
+    this.pendingInsert = false;
+    if (replacing) frame.notes.splice(this.cursor.line, 1);
+    const place = this.graceInsert(frame, midi);
+    this.cursor = { ...this.cursor, line: replacing ? place : place + 1 };
+    this.message = '';
+    return midi;
+  }
+
+  /** The timeframe tool's "add grace frame": a new grace frame just before the cursor's frame, the cursor in it. */
+  addGraceFrame() {
+    this.pendingOctave = false;
+    this.pendingInsert = false;
+    const { measure, stream, cell } = this.cursor;
+    const [at] = this.span();
+    const before = this.gracesAt(measure, stream, at);
+    const index = this.grace ?? before.length;
+    const target = this.measure(measure);
+    // Grace frames are kept on the measure's grid (the cursor's moment is on it).
+    if (Math.abs(at * target.resolution - Math.round(at * target.resolution)) > 1e-6) this.regrid(measure, lcm(target.resolution, denominatorOf(at)));
+    const frames = ((target.graces ??= {})[stream] ??= []);
+    const first = frames.findIndex((frame) => frame.at / target.resolution >= at - EPSILON);
+    const position = (first < 0 ? frames.length : first) + index;
+    frames.splice(position, 0, { at: Math.round(at * target.resolution), notes: [] });
+    void cell;
+    this.enterGrace(measure, at, index, 0);
+    this.message = 'grace frame: its notes sound together, just before this moment';
+  }
+
+  /** The timeframe tool's "delete grace frame": removes the cursor's grace frame with its notes. */
+  deleteGraceFrame() {
+    const frame = this.graceFrame();
+    if (!frame) { this.message = 'not in a grace frame'; return; }
+    const { measure, stream } = this.cursor;
+    const [at] = this.span();
+    const frames = this.measure(measure).graces![stream];
+    frames.splice(frames.indexOf(frame), 1);
+    const left = this.gracesAt(measure, stream, at).length;
+    // The cursor goes on to the frame after it.
+    if (this.grace! < left) this.enterGrace(measure, at, this.grace!, 0);
+    else this.placeCursor(measure, at);
+    this.message = 'deleted the grace frame';
+  }
+
+  /**
+   * The frame before or after the cursor's, in time order: before a moment come its grace frames,
+   * then the moment itself. `stopAtNotes` as in nextFrame.
+   */
+  private stepFrame(by: 1 | -1, stopAtNotes = true): { measure: number; at: number; grace?: number } | undefined {
+    const { measure, stream } = this.cursor;
+    const [at] = this.span();
+    const here = this.gracesAt(measure, stream, at).length;
+    if (by > 0) {
+      if (this.grace !== undefined) return this.grace + 1 < here ? { measure, at, grace: this.grace + 1 } : { measure, at };
+      const target = this.nextFrame(stopAtNotes);
+      return this.gracesAt(target.measure, stream, target.at).length ? { ...target, grace: 0 } : target;
+    }
+    if (this.grace !== undefined) return this.grace > 0 ? { measure, at, grace: this.grace - 1 } : this.previousFrame();
+    return here ? { measure, at, grace: here - 1 } : this.previousFrame();
   }
 
   // ── Frames ───────────────────────────────────────────────────────────────
@@ -840,9 +1036,10 @@ export class Editor {
 
   /** Left / right: the previous or next frame, at the same place in it (counted from the bottom). */
   frameStep(by: 1 | -1) {
-    const { index } = this.positionIndex();
-    const target = by > 0 ? this.nextFrame() : this.previousFrame();
+    const index = this.grace !== undefined ? this.cursor.line : this.positionIndex().index;
+    const target = this.stepFrame(by);
     if (!target) return false;
+    if (target.grace !== undefined) { this.enterGrace(target.measure, target.at, target.grace, index); return true; }
     const list = this.positions(target.measure, this.cursor.stream, target.at);
     this.placeAt(target.measure, target.at, list[Math.min(index, list.length - 1)]);
     return true;
@@ -856,6 +1053,20 @@ export class Editor {
    * pitch on top by default, and inverted both flip, so a step always goes to the neighbour.
    */
   nodeStep(by: 1 | -1) {
+    const frame = this.graceFrame();
+    if (frame) {
+      // In a grace frame: its notes and the slot on top, then the frame before or after.
+      const line = this.cursor.line + by;
+      if (line >= 0 && line <= frame.notes.length) { this.cursor = { ...this.cursor, line }; return true; }
+      const target = this.stepFrame(by);
+      if (!target) return false;
+      if (target.grace !== undefined) this.enterGrace(target.measure, target.at, target.grace, by > 0 ? 0 : Infinity);
+      else {
+        const list = this.positions(target.measure, this.cursor.stream, target.at);
+        this.placeAt(target.measure, target.at, by > 0 ? list[0] : list.at(-1)!);
+      }
+      return true;
+    }
     const { list, index } = this.positionIndex();
     const [at] = this.span();
     if (index + by >= 0 && index + by < list.length) {
@@ -869,8 +1080,9 @@ export class Editor {
       this.placeAt(this.cursor.measure, at, by > 0 ? positions[0] : positions.at(-1)!, neighbour);
       return true;
     }
-    const target = by > 0 ? this.nextFrame() : this.previousFrame();
+    const target = this.stepFrame(by);
     if (!target) return false;
+    if (target.grace !== undefined) { this.enterGrace(target.measure, target.at, target.grace, by > 0 ? 0 : Infinity); return true; }
     const stream = by > 0 ? order[0] : order.at(-1)!;
     const next = this.positions(target.measure, stream, target.at);
     this.placeAt(target.measure, target.at, by > 0 ? next[0] : next.at(-1)!, stream);
@@ -1108,6 +1320,7 @@ export class Editor {
   moveTo(cursor: Cursor) {
     const before = this.cursor;
     this.cursor = cursor;
+    this.grace = undefined;
     // The stream menu follows the cursor to another stream.
     if (before.stream !== cursor.stream) { this.target = undefined; this.confirmDelete = undefined; }
     this.prune(before.measure, before.stream);
@@ -1148,6 +1361,8 @@ export class Editor {
         delete line.resolution;
       }
     }
+    for (const frames of Object.values(measure.graces ?? {})) for (const frame of frames) frame.at = Math.round(frame.at * resolution / measure.resolution);
+    for (const skip of measure.skips ?? []) { skip.at = Math.round(skip.at * resolution / measure.resolution); skip.len = Math.max(1, Math.round(skip.len * resolution / measure.resolution)); }
     measure.resolution = resolution;
     if (here) this.cursor = { ...this.cursor, cell: Math.min(resolution - 1, Math.round(at * resolution)) };
   }
@@ -1160,6 +1375,17 @@ export class Editor {
    */
   tidy() {
     this.markChanges();
+    // Grace frames left empty go, unless the cursor is in one; its index follows.
+    const current = this.graceFrame();
+    for (const measure of this.project.measures) {
+      for (const [stream, frames] of Object.entries(measure.graces ?? {})) {
+        const kept = frames.filter((frame) => frame.notes.length || frame === current);
+        if (kept.length) measure.graces![stream] = kept;
+        else delete measure.graces![stream];
+      }
+      if (measure.graces && !Object.keys(measure.graces).length) delete measure.graces;
+    }
+    if (current) this.grace = this.gracesAt(this.cursor.measure, this.cursor.stream, this.span()[0]).indexOf(current);
     this.project.measures.forEach((measure, index) => {
       let need = 1;
       let mixed = false;
@@ -1174,6 +1400,8 @@ export class Editor {
           });
         }
       }
+      for (const frames of Object.values(measure.graces ?? {})) for (const frame of frames) if (frame.at > 0) need = lcm(need, measure.resolution / gcd(frame.at, measure.resolution));
+      for (const skip of measure.skips ?? []) for (const edge of [skip.at, skip.at + skip.len]) if (edge > 0) need = lcm(need, measure.resolution / gcd(edge, measure.resolution));
       if (this.cursor.measure === index) need = lcm(need, denominatorOf(this.span()[0]));
       if (mixed || need !== measure.resolution) this.regrid(index, need);
     });
@@ -1279,6 +1507,14 @@ export class Editor {
    * first to make room.
    */
   writePlayed(notes: { midi: number; start: number; end: number; confirmed?: number }[], pending?: Set<string>) {
+    if (this.graceFrame()) {
+      // In a grace frame: one key replaces the selected grace note; more go in together.
+      if (notes.length) this.octave = octaveOfMidi(notes[0].midi);
+      if (notes.length === 1) { this.graceWrite(notes[0].midi); return; }
+      this.pendingInsert = true;
+      for (const note of notes) { this.pendingInsert = true; this.graceWrite(note.midi); }
+      return;
+    }
     if (notes.length === 1 && this.selected() && !this.pendingInsert) {
       this.octave = octaveOfMidi(notes[0].midi);
       this.replace(notes[0].midi);
@@ -1381,10 +1617,24 @@ export function toSong(project: Project, id = 'editor', pending?: Set<string>): 
         });
       });
     }
-    const { graces = [], ...extra } = measure.extra ?? {};
+    // Grace frames: each note with its frame's index and its place in it (as a level).
+    const graces: SongNote[] = [];
+    const graceFrames: NonNullable<SongMeasure['graceFrames']> = [];
+    for (const stream of ids) {
+      const owner = stream === 'left' ? { hand: 'left' as const } : HANDS.has(stream) ? {} : { stream };
+      const frames = measure.graces?.[stream] ?? [];
+      for (const at of [...new Set(frames.map((frame) => frame.at))]) {
+        const run = frames.filter((frame) => frame.at === at);
+        graceFrames.push({ at, stream, count: run.length });
+        run.forEach((frame, k) => frame.notes.forEach((midi, j) =>
+          graces.push({ at, len: 0, midi, grace: true, graceFrame: k, ...owner, ...(j ? { level: j } : {}) })));
+      }
+    }
+    const extra = measure.extra ?? {};
     const out: SongMeasure = {
       number: String(m + 1), resolution: measure.resolution, ...(measure.f !== undefined ? { f: measure.f } : {}),
-      ...extra, ...(Object.keys(levels).length ? { levels } : {}), notes: [],
+      ...extra, ...(Object.keys(levels).length ? { levels } : {}), ...(graceFrames.length ? { graceFrames } : {}),
+      ...(measure.skips?.length ? { skips: measure.skips.map((skip) => ({ ...skip })) } : {}), notes: [],
     };
     // In time order, then by pitch.
     const when = (note: SongNote) => note.at / noteResolution(out, note);
@@ -1410,9 +1660,31 @@ export function fromSong(song: Song): Project {
   const ids = streamIds(tree);
   const measures = song.measures.map((source): EditorMeasure => {
     const measure = emptyMeasure(source.resolution, source.f, ids);
-    const { number: _n, resolution: _r, f: _f, notes: _notes, levels: _levels, ...rest } = source;
-    const graces = source.notes.filter((note) => note.grace);
-    if (Object.keys(rest).length || graces.length) measure.extra = { ...rest, ...(graces.length ? { graces } : {}) };
+    const { number: _n, resolution: _r, f: _f, notes: _notes, levels: _levels, graceFrames: _g, skips, ...rest } = source;
+    if (skips?.length) measure.skips = skips.map((skip) => ({ ...skip }));
+    if (Object.keys(rest).length) measure.extra = rest;
+    // Grace notes into grace frames: by stream and cell, a note's graceFrame or else one frame each.
+    for (const stream of ids) {
+      const runs = new Map<number, number[][]>();
+      for (const note of source.notes.filter((item) => item.grace && streamOf(item) === stream)) {
+        const at = Math.round(note.at / noteResolution(source, note) * source.resolution);
+        const run = runs.get(at) ?? [];
+        const k = note.graceFrame ?? run.length;
+        while (run.length <= k) run.push([]);
+        run[k].push(note.midi);
+        runs.set(at, run);
+      }
+      for (const slot of source.graceFrames ?? []) {
+        if (slot.stream !== stream) continue;
+        const run = runs.get(slot.at) ?? [];
+        while (run.length < slot.count) run.push([]);
+        runs.set(slot.at, run);
+      }
+      if (!runs.size) continue;
+      measure.graces ??= {};
+      measure.graces[stream] = [...runs.entries()].sort((a, b) => a[0] - b[0])
+        .flatMap(([at, run]) => run.map((notes) => ({ at, notes: [...notes].sort((a, b) => a - b) })));
+    }
     for (const stream of ids) {
       const notes = source.notes.filter((note) => !note.grace && streamOf(note) === stream);
       const resolutions = source.levels?.[stream] ?? [];

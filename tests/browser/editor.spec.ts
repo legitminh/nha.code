@@ -420,3 +420,33 @@ test('the editor scrolls in its own Keyflow viewport, apart from the sheet', asy
   await expect.poll(() => sheet.evaluate((node) => node.scrollTop + node.scrollLeft)).toBeGreaterThan(0);
   expect(await editor.evaluate((node) => node.scrollTop + node.scrollLeft)).toBe(0);
 });
+
+test('the timeframe menu (t) adds a grace frame before the cursor and skips a frame', async ({ page }) => {
+  await page.goto('/');
+  await openEditor(page);
+  const cursor = page.locator('.editor-cursor');
+  await type(page, '5', 'Enter', 'Enter', '6');
+  // The cursor waits above the 6, in its frame (the third quarter).
+  await expect(cursor).toHaveAttribute('data-cell', '2');
+  // A grace frame before the 6: the cursor goes into it, and a grace note is written there.
+  await type(page, 't');
+  await page.getByRole('button', { name: 'add grace frame' }).click();
+  await page.waitForTimeout(150);
+  await expect(cursor).toHaveAttribute('data-grace', '0');
+  await type(page, '3');
+  await expect(page.locator('.editor-stream .sheet-note[data-midi="72"]')).toHaveCount(1);
+  // Left out of the grace frame, onto the rest before it: skip it (a tall cross), then unskip.
+  await type(page, 'ArrowLeft');
+  await expect(cursor).not.toHaveAttribute('data-grace', /./);
+  await expect(cursor).toHaveAttribute('data-cell', '1');
+  await type(page, 't');
+  await page.getByRole('button', { name: /skip/ }).click();
+  await page.waitForTimeout(150);
+  // The whole measure is shorter: every stream shows the cross.
+  await expect(page.locator('.editor-stream[data-hand="right"] .deleted-frame')).toHaveCount(1);
+  await expect(page.locator('.editor-stream .deleted-frame')).toHaveCount(await page.locator('.editor-stream').count());
+  await type(page, 't');
+  await page.getByRole('button', { name: /skip/ }).click();
+  await page.waitForTimeout(150);
+  await expect(page.locator('.editor-stream .deleted-frame')).toHaveCount(0);
+});

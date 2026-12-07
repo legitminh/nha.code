@@ -22,6 +22,11 @@ export type SongNote = {
   stream?: string;
   /** A grace note: no written length, played quickly just before the note it leads into. */
   grace?: boolean;
+  /**
+   * A grace note's frame among those leading into the same moment of its stream (from 0, in
+   * order): notes of one frame sound together. Without it, each grace note is a frame of its own.
+   */
+  graceFrame?: number;
   /** Articulations from the score. */
   art?: Articulation[];
   /** The editor's line (vertical level) in its hand's stream; 0 when omitted. */
@@ -47,6 +52,10 @@ export type SongMeasure = {
   rates?: { at: number; f: number }[];
   /** Per-stream (hand) resolution of each editor line (level); 0 or missing uses the measure's. */
   levels?: Record<string, number[]>;
+  /** Skipped frames: cells (from `at`, `len` long) that take no time, shortening the measure. */
+  skips?: { at: number; len: number }[];
+  /** The editor's grace frames, empty ones too: how many lead into a cell of a stream. */
+  graceFrames?: { at: number; stream: string; count: number }[];
   notes: SongNote[];
   marks?: SongMark[];
   /** Sustain pedal marks: start (down), stop (up), change (up and straight back down). */
@@ -116,8 +125,19 @@ export const DEFAULT_F = 0.5;
 
 /** Cells a measure has (a full one has `resolution`). */
 export const cellsOf = (measure: SongMeasure) => measure.cells ?? measure.resolution;
-/** How much of a full measure this measure lasts (1 for a full one). */
-export const lengthOf = (measure: SongMeasure) => cellsOf(measure) / measure.resolution;
+/** Skipped cells before a cell (or point between cells) `at` of a measure. */
+export const skippedBefore = (measure: SongMeasure, at: number) =>
+  (measure.skips ?? []).reduce((sum, skip) => sum + Math.max(0, Math.min(at, skip.at + skip.len) - skip.at), 0);
+/** How much of a full measure this measure lasts (1 for a full one; skipped frames take nothing). */
+export const lengthOf = (measure: SongMeasure) => (cellsOf(measure) - skippedBefore(measure, Infinity)) / measure.resolution;
+/** A position in a measure (fraction of a full measure, as written) as played, skipped frames left out. */
+export const playedOffset = (measure: SongMeasure, offset: number) => offset - skippedBefore(measure, offset * measure.resolution) / measure.resolution;
+/** The written position of a played one (the inverse of playedOffset; at a skip, its end). */
+export function writtenOffset(measure: SongMeasure, played: number) {
+  let at = played * measure.resolution;
+  for (const skip of [...(measure.skips ?? [])].sort((a, b) => a.at - b.at)) if (skip.at <= at + 1e-9) at += skip.len;
+  return at / measure.resolution;
+}
 /** The resolution a note is counted in: its level's, else the measure's. */
 export const noteResolution = (measure: SongMeasure, note: SongNote) =>
   measure.levels?.[streamOf(note)]?.[note.level ?? 0] || measure.resolution;
@@ -160,6 +180,8 @@ export function onGrid(measure: SongMeasure): GridMeasure {
     ...(measure.marks ? { marks: scale(measure.marks) } : {}),
     ...(measure.pedals ? { pedals: scale(measure.pedals) } : {}),
     ...(measure.rates ? { rates: scale(measure.rates) } : {}),
+    ...(measure.graceFrames ? { graceFrames: scale(measure.graceFrames) } : {}),
+    ...(measure.skips ? { skips: measure.skips.map((skip) => ({ at: skip.at * k, len: skip.len * k })) } : {}),
     unit: finest / grid,
   };
 }

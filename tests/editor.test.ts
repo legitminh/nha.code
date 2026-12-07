@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Editor, fromSong, newProject, parseProject, pitchOf, toSong } from '../src/lib/editor/model.ts';
 import { Timeline } from '../src/lib/sheet/timeline.ts';
+import { layoutSystems } from '../src/lib/sheet/layout.ts';
 import { flattenStreams } from '../src/lib/sheet/types.ts';
 
 /**
@@ -561,4 +562,95 @@ test('delete removes a stream or a folder with everything in it; one with notes 
   editor.deleteNode('left');
   assert.match(editor.message, /one shown stream stays/);
   assert.deepEqual(tree(), ['root', '  left']);
+});
+
+test('a grace frame before a moment: its notes stack in pitch order, sound together just before it, and Left/Right go through it', () => {
+  const editor = new Editor(newProject());
+  type(editor, '. 5');                        // a 5 on the second quarter, the cursor above it
+  editor.addGraceFrame();                     // just before that moment
+  assert.equal(editor.grace, 0);
+  assert.deepEqual([editor.cursor.cell, editor.cursor.line], [1, 0]);
+  type(editor, '7 3');                        // pitch order: 3 below 7
+  const frame = () => editor.project.measures[0].graces!.right;
+  assert.deepEqual(frame(), [{ at: 1, notes: [pitchOf(4, 3), pitchOf(4, 7)] }]);
+  assert.equal(editor.cursor.line, 1);        // just after the 3
+  type(editor, '4');                          // on the 7: replaced in its octave (and re-sorted)
+  assert.deepEqual(frame()[0].notes, [pitchOf(4, 3), pitchOf(4, 4)]);
+  // Enter: on into the moment itself, above the 5.
+  type(editor, '.');
+  assert.equal(editor.grace, undefined);
+  assert.deepEqual([editor.cursor.cell, editor.cursor.line], [1, 1]);
+  // Left goes back into the grace frame, then to the frame before it.
+  editor.frameStep(-1);
+  assert.equal(editor.grace, 0);
+  editor.frameStep(-1);
+  assert.deepEqual([editor.grace, editor.cursor.cell], [undefined, 0]);
+  editor.frameStep(1);
+  assert.equal(editor.grace, 0);
+  // In the song: grace notes of frame 0, played together just before the 5.
+  const song = toSong(editor.project);
+  assert.deepEqual(song.measures[0].notes.filter((note) => note.grace).map((note) => [note.at, note.midi, note.graceFrame]),
+    [[1, pitchOf(4, 3), 0], [1, pitchOf(4, 4), 0]]);
+  const timeline = new Timeline(song);
+  const graces = timeline.events.filter((event) => event.on && event.midi !== pitchOf(4, 5));
+  assert.equal(graces.length, 2);
+  assert.equal(graces[0].time, graces[1].time);
+  const five = timeline.events.find((event) => event.on && event.midi === pitchOf(4, 5))!;
+  assert.ok(graces[0].time < five.time && five.time - graces[0].time < 100);
+  // It round-trips.
+  assert.deepEqual(parseProject(JSON.stringify(song)).measures[0].graces, editor.project.measures[0].graces);
+});
+
+test('grace frames: two before one moment play in order; an empty one goes when left; backspace removes notes, then the frame', () => {
+  const editor = new Editor(newProject());
+  type(editor, '. 5');          // on the second quarter (grace notes before the very start sound at 0)
+  editor.nodeStep(-1);          // on the 5
+  editor.addGraceFrame();
+  type(editor, '1');
+  editor.addGraceFrame();       // before the first one
+  type(editor, '2');
+  assert.deepEqual(editor.project.measures[0].graces!.right.map((frame) => frame.notes), [[pitchOf(4, 2)], [pitchOf(4, 1)]]);
+  const song = toSong(editor.project);
+  const timeline = new Timeline(song);
+  const on = (midi: number) => timeline.events.find((event) => event.on && event.midi === midi)!.time;
+  assert.ok(on(pitchOf(4, 2)) < on(pitchOf(4, 1)));
+  // An empty grace frame left behind is removed.
+  editor.addGraceFrame();
+  editor.frameStep(1);
+  assert.equal(editor.project.measures[0].graces!.right.length, 2);
+  // Backspace: the note below the cursor, then the empty frame itself.
+  assert.deepEqual([editor.grace, editor.cursor.line], [0, 0]);  // in grace frame 0 (the 2), its index follows
+  editor.nodeStep(1);           // the slot above the 2
+  assert.equal(editor.cursor.line, 1);
+  type(editor, '<');
+  assert.deepEqual(editor.project.measures[0].graces!.right[0].notes, []);
+  type(editor, '<');
+  assert.deepEqual(editor.project.measures[0].graces!.right.map((frame) => frame.notes), [[pitchOf(4, 1)]]);
+  assert.equal(editor.grace, 0);  // on to the frame after it
+});
+
+test('skipping a frame takes its time out of the measure (drawn crossed); unskipping gives it back', () => {
+  const editor = new Editor(newProject());
+  type(editor, '5..6.7');       // 5, a rest, 6, 7 in quarters
+  editor.frameStep(-1);
+  editor.frameStep(-1);         // on the rest
+  assert.deepEqual(editor.span(), [0.25, 0.5]);
+  editor.toggleSkip();
+  assert.deepEqual(editor.project.measures[0].skips, [{ at: 1, len: 1 }]);
+  const song = toSong(editor.project);
+  assert.deepEqual(song.measures[0].skips, [{ at: 1, len: 1 }]);
+  // f 0.5: a quarter is 500 ms; the 6 now comes right after the 5, and the next measure a quarter early.
+  const on = new Timeline(song).events.filter((event) => event.on).map((event) => event.time);
+  assert.deepEqual(on, [0, 500, 1000]);
+  assert.deepEqual(layoutSystems(song.measures, Infinity, ['right'], false)[0].hands[0].stream.measures[0].deleted, [1]);
+  assert.deepEqual(parseProject(JSON.stringify(song)).measures[0].skips, [{ at: 1, len: 1 }]);
+  // Nothing is written into a skipped frame; the tool unskips it.
+  type(editor, '3');
+  assert.match(editor.message, /skipped/);
+  editor.toggleSkip();
+  assert.equal(editor.project.measures[0].skips, undefined);
+  // A frame where a note starts cannot be skipped.
+  editor.frameStep(1);
+  editor.toggleSkip();
+  assert.equal(editor.project.measures[0].skips, undefined);
 });

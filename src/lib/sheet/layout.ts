@@ -64,6 +64,8 @@ export type MeasureLayout = {
   unit: number;
   /** columnOf[f] is the column of time frame f (one entry per frame, plus the end). */
   columnOf: number[];
+  /** The columns of the grace frames before a time frame, keyed `${frame}:${stream}`. */
+  graces?: Record<string, number[]>;
   /**
    * Columns of time frames a short measure lacks against a full one: before a
    * pickup (the song's first measure), after any other short measure. Each shows a tall
@@ -160,13 +162,23 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: string, pic
   const frameOf = (at: number) => Math.max(0, Math.min(timeFrames - 1, Math.floor(at + 1e-9)));
   const handOf = (note: SongMeasure['notes'][number]) => streamOf(note);
 
-  // Extra columns before a frame: one per grace note (per hand, the longest run) and one for a rolled chord.
+  // Extra columns before a frame: one per grace frame (per hand, the longest run) and one for a rolled chord.
+  // A grace note's frame is its graceFrame, or else its place among its moment's grace notes.
   const pad = Array.from({ length: timeFrames }, () => 0);
   const graceRuns = new Map<string, number>();
+  const graceIndex = new Map<SongMeasure['notes'][number], number>();
+  const counted = new Map<string, number>();
   for (const note of usable) {
     if (!note.grace) continue;
     const key = `${frameOf(note.at)}:${handOf(note)}`;
-    graceRuns.set(key, (graceRuns.get(key) ?? 0) + 1);
+    const index = note.graceFrame ?? counted.get(key) ?? 0;
+    counted.set(key, (counted.get(key) ?? 0) + 1);
+    graceIndex.set(note, index);
+    graceRuns.set(key, Math.max(graceRuns.get(key) ?? 0, index + 1));
+  }
+  for (const slots of measure.graceFrames ?? []) {
+    const key = `${frameOf(slots.at)}:${slots.stream}`;
+    graceRuns.set(key, Math.max(graceRuns.get(key) ?? 0, slots.count));
   }
   for (const [key, count] of graceRuns) {
     const frame = Number(key.split(':')[0]);
@@ -184,20 +196,26 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: string, pic
     column += 1;
   }
   columnOf.push(column);
-  const deleted = Array.from({ length: missing }, (_, i) => (pickup ? 0 : column) + i);
+  // Skipped frames show the same tall cross over their columns.
+  const skipped = (measure.skips ?? []).flatMap((skip) =>
+    Array.from({ length: Math.round(skip.len) }, (_, i) => Math.round(skip.at) + i).filter((f) => f < timeFrames).map((f) => columnOf[f]));
+  const deleted = [...Array.from({ length: missing }, (_, i) => (pickup ? 0 : column) + i), ...skipped];
   const frames = column + (pickup ? 0 : missing);
 
   const mine = hand ? usable.filter((note) => handOf(note) === hand) : usable;
   // Grace notes count back from their main note's column (before the arpeggio column, if any).
   const graceColumn = new Map<SongMeasure['notes'][number], number>();
-  const seen = new Map<string, number>();
+  const firstGrace = (frame: number, key: string) => columnOf[frame] - (rolledColumn && rolled.has(frame) ? 1 : 0) - graceRuns.get(key)!;
   for (const note of mine) {
     if (!note.grace) continue;
     const frame = frameOf(note.at);
-    const key = `${frame}:${handOf(note)}`;
-    const position = seen.get(key) ?? 0;
-    seen.set(key, position + 1);
-    graceColumn.set(note, columnOf[frame] - (rolledColumn && rolled.has(frame) ? 1 : 0) - graceRuns.get(key)! + position);
+    graceColumn.set(note, firstGrace(frame, `${frame}:${handOf(note)}`) + graceIndex.get(note)!);
+  }
+  // Each grace frame's column, by time frame and stream (the editor's cursor finds its frame by it).
+  const graces: Record<string, number[]> = {};
+  for (const [key, count] of graceRuns) {
+    const frame = Number(key.split(':')[0]);
+    graces[key] = Array.from({ length: count }, (_, k) => firstGrace(frame, key) + k);
   }
 
   const reach = Array.from({ length: frames }, () => -1);
@@ -237,7 +255,7 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: string, pic
     ...(measure.marks ?? []).map((mark) => ({ kind: mark.kind, text: mark.text, frame: columnOf[frameOf(mark.at)] })),
   ];
   return { number: measure.number, index, plays: [index], resolution: measure.resolution, frames, unit: measure.unit, columnOf, deleted,
-    notes: placed, reach, marks };
+    notes: placed, reach, marks, graces };
 }
 
 /** Sizes (in px) for stacking a stream's columns. */

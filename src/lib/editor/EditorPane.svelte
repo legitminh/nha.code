@@ -289,6 +289,7 @@
     if (guess?.notes.length) {
       shown = new Editor(structuredClone(editor.project));
       shown.cursor = { ...editor.cursor };
+      shown.grace = editor.grace;
       pending = new Set();
       shown.pendingInsert = editor.pendingInsert;
       shown.writePlayed(guess.notes, pending);
@@ -297,7 +298,8 @@
     // Shown streams only, top to bottom: each is its own stream of the drawing.
     const visible = editor.visibleStreams();
     const showing = new Set(visible);
-    const measures = song.measures.map((measure) => ({ ...measure, notes: measure.notes.filter((note) => showing.has(streamOf(note))) }));
+    const measures = song.measures.map((measure) => ({ ...measure, notes: measure.notes.filter((note) => showing.has(streamOf(note))),
+      ...(measure.graceFrames ? { graceFrames: measure.graceFrames.filter((slots) => showing.has(slots.stream)) } : {}) }));
     // A folded stream is as long as the view is wide (transposed: tall); unfolded, it runs on.
     const columns = !fold ? Infinity : transposed ? Math.max(4, Math.floor((viewHeight - 24) / L)) : Math.max(4, Math.floor((width - 16) / CELL));
     const systems = layoutSystems(measures, columns, visible, transposed);
@@ -327,14 +329,26 @@
       // The cursor's cell on the measure's grid.
       const r = editor.resolutionOf();
       const per = measure.resolution / r;
-      const from = measure.columnOf[cursor.cell * per];
-      const to = measure.columnOf[(cursor.cell + 1) * per - 1] + 1;
+      const graceColumn = editor.grace === undefined ? undefined : measure.graces?.[`${cursor.cell * per}:${handName}`]?.[editor.grace];
+      const from = graceColumn ?? measure.columnOf[cursor.cell * per];
+      const to = graceColumn !== undefined ? graceColumn + 1 : measure.columnOf[(cursor.cell + 1) * per - 1] + 1;
       const cell = editor.cellValue();
       let note: SheetNote | undefined;
-      if (cell !== null) {
+      if (graceColumn !== undefined) {
+        // In a grace frame: its note at the cursor's place, or a slot just above its notes.
+        note = measure.notes.find((n) => n.grace && !n.skip && n.frame === graceColumn && (n.level ?? 0) === cursor.line);
+        if (!note) {
+          const below = measure.notes.filter((n) => n.grace && !n.skip && n.frame === graceColumn && (n.level ?? 0) < cursor.line)
+            .reduce((top, n) => Math.max(top, n.midi), -Infinity);
+          const midi = Number.isFinite(below) ? below + .5 : pitchOf(editor.octave, 0) - .5;
+          note = { octave: Number.isFinite(below) ? octaveOf(below) : editor.octave, digit: '', frame: graceColumn, frames: 1, step: 1, tied: false,
+            grace: true, skip: false, midi, art: [], level: cursor.line, cursor: true };
+          measure.notes.push(note);
+        }
+      } else if (cell !== null) {
         note = measure.notes.find((n) => !n.skip && (n.level ?? 0) === cursor.line && n.frame <= from && from < n.frame + n.frames);
       }
-      if (!note) {
+      if (!note && graceColumn === undefined) {
         // An empty cell: a placeholder slot stacked like a note just above the lines below it,
         // so the cursor sits where the next note will go.
         const { lower, upper } = editor.bounds();
@@ -344,7 +358,7 @@
           level: cursor.line, cursor: true };
         measure.notes.push(note);
       }
-      found = { system: s, hand: handName, measure, from, to, note };
+      found = { system: s, hand: handName, measure, from, to, note: note! };
     });
     const stackedHands = systems.map((system) => (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
       hand, stream, stacked: stackStream(stream, { row: P, mod: 0, gap: GAP }, simplifyOctaveLine, persistentLines),
@@ -470,6 +484,11 @@
         <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
         <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
         <StreamMenu {editor} {version} {run} {disabled} />
+        <SubKeyframe label="timeframe" enterTrigger="t" class="toolbar-menu editor-timeframe" items={[
+          { label: 'add grace frame', on_select: () => run(() => editor.addGraceFrame()) },
+          { label: 'delete grace frame', on_select: () => run(() => editor.deleteGraceFrame()) },
+          { label: 'skip / unskip this frame', on_select: () => run(() => editor.toggleSkip()) },
+        ]} />
         <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
           { label: 'new project', on_select: reset },
           { label: 'import (json, midi, musicxml)', on_select: () => fileInput?.click() },
@@ -596,6 +615,13 @@
                       <line class="subdivision" data-segments={division.segments} x1={division.x * U} x2={division.x * U} y1="0" y2={height}
                         stroke-width={SUBDIVISION} stroke-dasharray={`${height / (2 * division.segments - 1)} ${height / (2 * division.segments - 1)}`} />
                     {/each}
+                    {#each measure.deleted as column}
+                      <!-- A skipped (or missing) frame: a tall cross over the stream. -->
+                      <g class="deleted-frame" data-index={measure.index} data-column={column}>
+                        <line x1={(column + .15) * U} x2={(column + .85) * U} y1={height * .02} y2={height * .98} />
+                        <line x1={(column + .85) * U} x2={(column + .15) * U} y1={height * .02} y2={height * .98} />
+                      </g>
+                    {/each}
                     {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
                     {#if playhead && playhead.measure === measure && playhead.hand === hand}
                       <rect bind:this={playheadRect} class="editor-playhead" data-measure={measure.index} x={playhead.from * U} y="0"
@@ -605,7 +631,7 @@
                       {@const slot = stacked.tops.get(view.cursor.note) ?? 0}
                       {@const h = stacked.heights.get(view.cursor.note) ?? P}
                       <rect bind:this={cursorRect} class="editor-cursor" data-measure={measure.index} data-line={editor.cursor.line}
-                        data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
+                        data-cell={editor.cursor.cell} data-grace={editor.grace} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
                         y={inverted ? height - slot - h : slot} height={h} />
                     {/if}
                     {#if view.head && view.head.measure === measure}
@@ -668,6 +694,7 @@
   .editor-message { color: var(--tertiary); }
   .editor-group { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
+  .deleted-frame line { stroke: var(--tertiary); stroke-width: 1.5; stroke-linecap: round; }
   .editor-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }
   .sheet-hands { display: flex; flex-direction: column; gap: calc(var(--min-box) / 4); width: fit-content; position: relative; }

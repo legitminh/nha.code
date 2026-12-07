@@ -1,4 +1,4 @@
-import { DEFAULT_F, flattenStreams, lengthOf, onGrid, streamOf, type GridMeasure, type Song, type SongNote } from './types.ts';
+import { DEFAULT_F, flattenStreams, lengthOf, onGrid, playedOffset, writtenOffset, streamOf, type GridMeasure, type Song, type SongNote } from './types.ts';
 
 /** A position in the score: measure index, and how far into it as a fraction of a full measure. */
 export type Position = { measure: number; offset: number };
@@ -52,7 +52,7 @@ export class Timeline {
     for (const measure of this.grids) {
       this.starts.push(at);
       if (measure.f !== undefined) changes.push({ at, f: measure.f });
-      for (const rate of measure.rates ?? []) changes.push({ at: at + rate.at / measure.resolution, f: rate.f });
+      for (const rate of measure.rates ?? []) changes.push({ at: at + playedOffset(measure, rate.at / measure.resolution), f: rate.f });
       at += lengthOf(measure);
     }
     this.total = at;
@@ -64,7 +64,8 @@ export class Timeline {
       if (Math.abs(change.at - last.at) < EPSILON) this.segments[this.segments.length - 1] = { ...segment, at: last.at, time: last.time };
       else this.segments.push(segment);
     }
-    const startOf = (m: number, at: number) => this.starts[m] + at / this.grids[m].resolution;
+    // Positions as played: skipped frames take no time.
+    const startOf = (m: number, at: number) => this.starts[m] + playedOffset(this.grids[m], at / this.grids[m].resolution);
     // Fermatas pause the music at the end of their note.
     const holds: { at: number; ms: number }[] = [];
     this.grids.forEach((measure, m) => {
@@ -85,8 +86,9 @@ export class Timeline {
     // The editor's streams: a muted stream (or folder) is silent; volume scales its notes' output.
     const gains = song.streams ? new Map(flattenStreams(song.streams).map(({ stream, gain }) => [stream.id, gain])) : undefined;
     const gainOf = (note: SongNote) => gains?.get(streamOf(note)) ?? 1;
-    // Grace notes: grouped by the moment and hand they lead into, played quickly just before it.
-    const graces = new Map<string, { id: string; midi: number; at: number; gain: number }[]>();
+    // Grace notes: grouped by the moment and stream they lead into, played quickly just before it;
+    // the notes of one grace frame sound together (each note is its own frame without graceFrame).
+    const graces = new Map<string, { id: string; midi: number; at: number; gain: number; frame: number }[]>();
     const sounding = new Map<number, { id: string; end: number }[]>();
     const notes: { id: string; midi: number; start: number; end: number; velocity: number; art: string[] }[] = [];
     this.grids.forEach((measure, m) => {
@@ -96,7 +98,9 @@ export class Timeline {
         if (gain <= 0) return;
         if (note.grace) {
           const key = `${start.toFixed(9)}:${streamOf(note)}`;
-          graces.set(key, [...(graces.get(key) ?? []), { id: `${m}:${n}`, midi: note.midi, at: start, gain }]);
+          const run = graces.get(key) ?? [];
+          run.push({ id: `${m}:${n}`, midi: note.midi, at: start, gain, frame: note.graceFrame ?? run.length });
+          graces.set(key, run);
           return;
         }
         const end = startOf(m, note.at + note.len);
@@ -142,8 +146,9 @@ export class Timeline {
     }
     for (const run of graces.values()) {
       const main = this.timeOf(run[0].at);
-      run.forEach((grace, i) => {
-        const time = Math.max(0, main - (run.length - i) * GRACE_MS);
+      const frames = Math.max(...run.map((grace) => grace.frame)) + 1;
+      run.forEach((grace) => {
+        const time = Math.max(0, main - (frames - grace.frame) * GRACE_MS);
         const velocity = dynamics(grace.at) * .9 * grace.gain;
         this.events.push({ time, on: true, id: grace.id, midi: grace.midi, velocity });
         this.events.push({ time: time + GRACE_MS, on: false, id: grace.id, midi: grace.midi, velocity: 0 });
@@ -173,7 +178,7 @@ export class Timeline {
     const marks: Mark[] = [];
     this.grids.forEach((measure, m) => {
       for (const mark of measure.marks ?? []) {
-        if (mark.kind === 'dynamic' || mark.kind === 'wedge') marks.push({ at: this.starts[m] + mark.at / measure.resolution, kind: mark.kind, text: mark.text });
+        if (mark.kind === 'dynamic' || mark.kind === 'wedge') marks.push({ at: this.starts[m] + playedOffset(measure, mark.at / measure.resolution), kind: mark.kind, text: mark.text });
       }
     });
     marks.sort((a, b) => a.at - b.at);
@@ -228,7 +233,7 @@ export class Timeline {
       const pickup = (m === 0 || !!measure.pickup) && length < 1 - EPSILON;
       const first = pickup ? length % beat : 0;
       const at = (offset: number, kind: Click['kind']) =>
-        clicks.push({ time: this.timeOf(this.starts[m] + offset), kind, position: { measure: m, offset } });
+        clicks.push({ time: this.timeOf(this.starts[m] + offset), kind, position: { measure: m, offset: writtenOffset(measure, offset) } });
       for (let offset = first; offset < length - EPSILON; offset += beat) {
         at(offset, Math.abs(offset) < EPSILON && !pickup ? 'strong' : 'weak');
         for (let j = 1; j <= between; j++) {
@@ -273,7 +278,8 @@ export class Timeline {
   }
 
   timeAt(position: Position) {
-    return this.timeOf((this.starts[position.measure] ?? this.total) + position.offset);
+    const measure = this.grids[position.measure];
+    return this.timeOf((this.starts[position.measure] ?? this.total) + (measure ? playedOffset(measure, position.offset) : position.offset));
   }
 
   /** The score position sounding at a time (fermata pauses hold the position). */
@@ -288,7 +294,7 @@ export class Timeline {
     const at = Math.min(this.total, low);
     let measure = 0;
     while (measure + 1 < this.starts.length && this.starts[measure + 1] <= at + EPSILON) measure++;
-    return { measure, offset: Math.max(0, at - this.starts[measure]) };
+    return { measure, offset: writtenOffset(this.grids[measure], Math.max(0, at - this.starts[measure])) };
   }
 
 }
