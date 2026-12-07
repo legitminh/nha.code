@@ -47,3 +47,27 @@ test('live notes write onto stacked lines from the cursor, across the barline, a
   // Octave 5's 0 and b are kept as played (b above 0).
   assert.deepEqual(song.measures[0].notes.filter((n) => n.at === 2).map((n) => n.midi), [pitchOf(5, 0), pitchOf(5, 0xb)]);
 });
+
+test('a single played key on a selected note replaces it; a key after i inserts; a chord is written from the cursor', () => {
+  const editor = new Editor(newProject());
+  editor.shiftWidth(1);
+  editor.digit(3);
+  editor.nodeStep(-1);  // on the 3 (two cells long)
+  const cells = () => editor.project.measures[0].streams.right.lines.map((line) => line.cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : cell)));
+  editor.writePlayed([{ midi: pitchOf(5, 7), start: 0, end: 1 }]);
+  assert.deepEqual(cells(), [[pitchOf(5, 7), 'hold', null, null]]);
+  assert.deepEqual([editor.cursor.line, editor.cursor.cell, editor.octave], [0, 0, 5]);
+  // i then a key: a new note at the cursor instead.
+  editor.insertPrefix();
+  editor.writePlayed([{ midi: pitchOf(4, 0), start: 0, end: 1 }]);
+  assert.equal(editor.pendingInsert, false);
+  assert.equal(cells()[0][0], pitchOf(4, 0));
+  assert.equal(cells()[1][0], pitchOf(5, 7));
+  // A chord is written from the cursor (onto its line and up), not a replacement.
+  const chord = new Editor(newProject());
+  chord.digit(3);
+  chord.nodeStep(-1);
+  chord.writePlayed([{ midi: pitchOf(4, 5), start: 0, end: 1 }, { midi: pitchOf(4, 9), start: 0, end: 1 }]);
+  const heads = chord.project.measures[0].streams.right.lines.map((line) => line.cells[0]).map((cell) => (cell && cell !== 'hold' ? cell.midi : cell));
+  assert.deepEqual(heads.slice(0, 2), [pitchOf(4, 5), pitchOf(4, 9)]);
+});

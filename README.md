@@ -357,7 +357,10 @@ there), where new notes go.
   dashes for the second and two outlined dashes for the third (2.75 rounds to 3); release, and three
   cells of 0 and b in octave 5 are written and the cursor moves past them. Releasing the last key
   writes; a pause between separate notes is not written (use Enter or the arrows for rests). The
-  played key's octave becomes the current octave. Typed digits sound briefly.
+  played key's octave becomes the current octave. With the cursor on a note, a single key (one note
+  played on its own) **replaces** that note, like typing its digit (it keeps its length and the
+  cursor stays on it); after **i** it is inserted there instead. Several keys are written from
+  the cursor as above. Typed digits sound briefly.
 
 Everything else:
 

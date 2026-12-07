@@ -97,7 +97,8 @@
   // ── Live playing ─────────────────────────────────────────────────────────
   // Holding keys plays live from the cursor: the LiveEngine guesses the notes from the key
   // events, the view previews its guess (unconfirmed cells half opaque), and releasing the
-  // last key writes the notes and moves the cursor past them.
+  // last key writes the notes and moves the cursor past them. A single key with the cursor on a
+  // note replaces that note instead (see Editor.writePlayed).
   let engine: LiveEngine | undefined;
   let guess = $state.raw<LiveGuess | undefined>();
   let frameRequest = 0;
@@ -121,7 +122,7 @@
     if (final) {
       guess = undefined;
       cancelAnimationFrame(frameRequest);
-      run(() => editor.writeLive(final));
+      run(() => editor.writePlayed(final));
     } else guess = engine.guess(now());
   }
 
@@ -280,7 +281,8 @@
       shown = new Editor(structuredClone(editor.project));
       shown.cursor = { ...editor.cursor };
       pending = new Set();
-      shown.writeLive(guess.notes, pending);
+      shown.pendingInsert = editor.pendingInsert;
+      shown.writePlayed(guess.notes, pending);
     }
     const song = toSong(shown.project, 'editor', pending);
     // A folded stream is as long as the view is wide (transposed: tall); unfolded, it runs on.

@@ -916,6 +916,29 @@ export class Editor {
   }
 
   /**
+   * What live playing writes: a single key (one note) with the cursor on a note replaces that
+   * note, like typing its digit (the note keeps its length; the cursor stays on it). Anything
+   * else is written from the cursor (see writeLive); after `i`, the notes at the cursor move up
+   * first to make room.
+   */
+  writePlayed(notes: { midi: number; start: number; end: number; confirmed?: number }[], pending?: Set<string>) {
+    if (notes.length === 1 && this.selected() && !this.pendingInsert) {
+      this.octave = octaveOfMidi(notes[0].midi);
+      this.replace(notes[0].midi);
+      return;
+    }
+    if (this.pendingInsert && this.selected()) {
+      // After i: make room at the cursor, a line for each note starting in its frame, like typing.
+      const { measure, hand, line } = this.cursor;
+      const [at] = this.span();
+      const starting = notes.filter((note) => note.start === 0).length;
+      for (let k = 0; k < starting; k++) if (!this.shiftUp(measure, hand, at, line)) break;
+    }
+    this.pendingInsert = false;
+    this.writeLive(notes, pending);
+  }
+
+  /**
    * Writes live-played notes (cells after the cursor, see LiveEngine) onto the cursor's line and
    * lines above it: notes that overlap stack by pitch, the lowest on the cursor's line. Cells a
    * note has not confirmed are recorded in `pending` (the preview draws them half opaque).

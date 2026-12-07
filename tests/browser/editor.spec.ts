@@ -107,6 +107,12 @@ test('the keyboard pane writes into the editor in its own octave', async ({ page
   await page.locator('[data-note="2-7"]').click();
   expect(await notes(page)).toEqual(['7@52/0']);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '2');
+  // Back on the 7, a single key replaces it.
+  await type(page, 'ArrowLeft');
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-line', '0');
+  await page.locator('[data-note="3-2"]').click();
+  expect(await notes(page)).toEqual(['2@59/0']);
+  await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
 });
 
 test('line resolution, measure frequency, two streams, export and reload', async ({ page }) => {
