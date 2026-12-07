@@ -10,13 +10,12 @@ const text = (editor: Editor, measure = 0, line = 0, hand: 'right' | 'left' = 'r
 const midis = (editor: Editor, measure = 0, line = 0) =>
   editor.project.measures[measure].streams.right.lines[line].cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : null));
 
-test('a new project is one measure of resolution 4 at f=0.5, cursor at its start, in insert mode, octave 4', () => {
+test('a new project is one measure of resolution 4 at f=0.5, cursor at its start, octave 4', () => {
   const editor = new Editor(newProject());
   assert.equal(editor.project.measures.length, 1);
   assert.equal(editor.project.measures[0].resolution, 4);
   assert.equal(editor.project.measures[0].f, 0.5);
   assert.deepEqual(editor.cursor, { measure: 0, hand: 'right', line: 0, cell: 0 });
-  assert.equal(editor.mode, 'insert');
   assert.equal(editor.octave, 4);
 });
 
@@ -102,9 +101,7 @@ test('w takes as many hex digits as the resolution needs; 0 is a whole measure',
   editor.widthPrefix();
   editor.digit(0);
   assert.equal(editor.width, 1);
-  editor.setMode('normal');
   editor.setMeasureResolution(32);
-  editor.setMode('insert');
   editor.widthPrefix();
   editor.digit(1);
   assert.equal(editor.pendingWidth, '1');  // waiting for the second digit
@@ -225,31 +222,69 @@ test('a note runs on past its measure: l goes beyond a measure, and a taken line
   assert.equal(blocked.message, '');
 });
 
-test('typing on a note inserts below it, like text: the notes above move up', () => {
+test('typing on a note replaces it, in its own octave and length; i then a key inserts below it', () => {
   const editor = new Editor(newProject());
+  editor.shiftWidth(1);
   type(editor, '3 7');
+  editor.shiftWidth(-1);
   editor.nodeStep(-1); editor.nodeStep(-1);  // on the 3
+  editor.octavePrefix(); editor.digit(2);    // the octave for new notes; the 3 keeps its own
+  type(editor, '5');
+  assert.deepEqual([0, 1].map((line) => midis(editor, 0, line)[0]), [pitchOf(4, 5), pitchOf(4, 7)]);
+  assert.equal(text(editor, 0, 0), '5-..');  // its length too
+  assert.equal(editor.cursor.line, 0);       // the cursor stays on it
+  // i then a key: a new note below the selected one; the notes above move up.
+  editor.insertPrefix();
+  assert.equal(editor.pendingInsert, true);
+  editor.octavePrefix(); editor.digit(4);
   type(editor, '1');
-  assert.deepEqual([0, 1, 2].map((line) => midis(editor, 0, line)[0]), [pitchOf(4, 1), pitchOf(4, 3), pitchOf(4, 7)]);
-  // The cursor stays just after the new note: on the 3.
+  assert.equal(editor.pendingInsert, false);
+  assert.deepEqual([0, 1, 2].map((line) => midis(editor, 0, line)[0]), [pitchOf(4, 1), pitchOf(4, 5), pitchOf(4, 7)]);
+  // The cursor stays just after the new note: on the 5.
   assert.equal(editor.cursor.line, 1);
+  // A piano key replaces the selected note too.
+  editor.writeKey(pitchOf(4, 6));
+  assert.equal(midis(editor, 0, 1)[0], pitchOf(4, 6));
 });
 
-test('a lower octave moves the cursor down the chord to where that octave belongs', () => {
+test('j and k move the selected note by an octave, keeping pitch order; at the end of a frame they set the octave', () => {
   const editor = new Editor(newProject());
   type(editor, '3 7');
-  assert.equal(editor.cursor.line, 2);
-  editor.shiftOctave(-1);  // octave 3: below the 3 of octave 4
-  assert.equal(editor.cursor.line, 0);
-  type(editor, '9');
-  assert.deepEqual([0, 1, 2].map((line) => midis(editor, 0, line)[0]), [pitchOf(3, 9), pitchOf(4, 3), pitchOf(4, 7)]);
-  editor.shiftOctave(1);   // back to 4: still under the 3 (it is in octave 4)
-  assert.equal(editor.cursor.line, 1);
-  editor.octavePrefix(); editor.digit(6);
-  assert.equal(editor.cursor.line, 3);  // octave 6: on top
-  // A piano key goes where its pitch belongs.
+  assert.equal(editor.cursor.line, 2);       // the end of the frame
+  editor.shiftOctave(-1);                    // the octave for new notes; the cursor stays
+  assert.deepEqual([editor.octave, editor.cursor.line], [3, 2]);
+  editor.shiftOctave(1);
+  editor.nodeStep(-1);                       // on the 7
+  editor.shiftOctave(1);
+  assert.equal(midis(editor, 0, 1)[0], pitchOf(5, 7));
+  assert.equal(editor.octave, 4);            // new notes keep their octave
+  editor.shiftOctave(-1);
+  editor.shiftOctave(-1);                    // 7 of octave 3 would sound below the 3: refused
+  assert.equal(midis(editor, 0, 1)[0], pitchOf(4, 7));
+  assert.match(editor.message, /no room to lower/);
+  // A piano key at the end of a frame goes where its pitch belongs.
+  editor.nodeStep(1);
   editor.writeKey(pitchOf(4, 5));
-  assert.deepEqual([0, 1, 2, 3].map((line) => midis(editor, 0, line)[0]), [pitchOf(3, 9), pitchOf(4, 3), pitchOf(4, 5), pitchOf(4, 7)]);
+  assert.deepEqual([0, 1, 2].map((line) => midis(editor, 0, line)[0]), [pitchOf(4, 3), pitchOf(4, 5), pitchOf(4, 7)]);
+});
+
+test('h and l make the selected note a timeframe shorter or longer; at the end of a frame they set the width', () => {
+  const editor = new Editor(newProject());
+  type(editor, '. . 3');
+  editor.nodeStep(-1);  // on the 3
+  editor.shiftWidth(1);
+  editor.shiftWidth(1);
+  assert.equal(text(editor, 0, 0), '..3-');
+  assert.equal(text(editor, 1, 0), '-...');
+  assert.equal(editor.widthCells(), 1);       // the width for new notes is unchanged
+  editor.shiftWidth(-1);
+  editor.shiftWidth(-1);
+  assert.equal(text(editor, 0, 0), '..3.');
+  editor.shiftWidth(-1);
+  assert.equal(editor.message, 'shortest: one timeframe');
+  editor.nodeStep(1);                         // the end of the frame
+  editor.shiftWidth(1);
+  assert.equal(editor.widthCells(), 2);
 });
 
 test('arrows move like in a text document, skipping dashes', () => {
@@ -293,7 +328,7 @@ test('- with the cursor on a note lengthens it by a timeframe, across the barlin
   editor.nodeStep(1);
   editor.lengthen();
   assert.equal(text(editor, 0, 0), '..3-');
-  assert.equal(editor.message, '- lengthens the note under the cursor');
+  assert.equal(editor.message, 'l lengthens the note under the cursor');
 });
 
 test('lines exist only where they are used: leaving an empty line removes it', () => {
@@ -302,12 +337,9 @@ test('lines exist only where they are used: leaving an empty line removes it', (
   assert.equal(editor.project.measures[0].streams.right.lines.length, 2);
   editor.nodeStep(-1);
   assert.equal(editor.project.measures[0].streams.right.lines.length, 1);
-  // Normal mode never makes measures.
-  editor.setMode('normal');
-  assert.equal(editor.frameStep(1), true);
-  assert.equal(editor.frameStep(1), true);
-  assert.equal(editor.frameStep(1), true);
-  assert.equal(editor.frameStep(1), false);
+  // Stepping past the last measure makes a new one.
+  for (let i = 0; i < 4; i++) assert.equal(editor.frameStep(1), true);
+  assert.equal(editor.project.measures.length, 2);
 });
 
 test('lines keep independent resolutions: a triplet line over a quarter line stays 3 cells', () => {
@@ -315,9 +347,7 @@ test('lines keep independent resolutions: a triplet line over a quarter line sta
   type(editor, '0.1.2.3.');
   editor.jump(1);
   editor.nodeStep(1);  // the slot above the note
-  editor.setMode('normal');
   editor.setLineResolution(3);
-  editor.setMode('insert');
   assert.equal(editor.project.measures[0].streams.right.lines.length, 2);
   type(editor, '7.8.9.');
   assert.equal(text(editor, 0, 1), '789');
@@ -337,24 +367,20 @@ test('changing a measure resolution keeps notes at the nearest cell', () => {
   editor.shiftWidth(-1);
   type(editor, '2.');
   editor.jump(1);
-  editor.setMode('normal');
   editor.setMeasureResolution(8);
   assert.equal(text(editor), '1---2-..');
   editor.setMeasureResolution(2);
   assert.equal(text(editor), '12');
 });
 
-test('arrow keys stay in the stream; normal mode switches hands; f and measures are configurable', () => {
+test('arrow keys stay in the stream; t and s switch hands; f and measures are configurable', () => {
   const editor = new Editor(newProject());
-  editor.setMode('normal');
   editor.switchStream();
   assert.equal(editor.cursor.hand, 'right');
   editor.toggleDual();
   editor.switchStream();
   assert.equal(editor.cursor.hand, 'left');
-  editor.setMode('insert');
   editor.digit(0);
-  editor.setMode('normal');
   editor.toggleDual();
   assert.equal(editor.project.dual, true); // the left hand has a note
   editor.setF(0.25);

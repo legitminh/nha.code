@@ -67,7 +67,7 @@
     toolbar = 'app';
     editorPane?.leave();
   }
-  /** The editor gave up the keyboard (Escape in normal mode): back to the app's tools. */
+  /** The editor gave up the keyboard (Escape): back to the app's tools. */
   function editorLeft() {
     if (toolbar === 'pane' && active === 'editor') toolbar = 'app';
   }
