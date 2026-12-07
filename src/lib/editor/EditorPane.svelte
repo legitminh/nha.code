@@ -39,7 +39,7 @@
     toolsTarget?: HTMLElement;
     /** A press in the editor: the app makes it the active pane (and calls focus). */
     onactivate?: () => void;
-    /** The editor gave up the keyboard (Escape in normal mode, or another pane took it). */
+    /** The editor gave up the keyboard (Escape, or another pane took it). */
     onleave?: () => void;
     /** Sound a written note. */
     onpreview?: (midi: number) => void;
@@ -52,8 +52,6 @@
     return newProject();
   }
   const editor = new Editor(load());
-  // The editor opens in normal mode: i starts writing.
-  editor.setMode('normal');
   /** Bumped after every command: the view reads the (plain) editor model through it. */
   let version = $state(0);
 
@@ -92,8 +90,8 @@
     place(target);
     return { update: place, destroy() { node.remove(); } };
   }
-  /** Piano keys write while the editor is in insert mode. */
-  export function writing() { return !disabled && editor.mode === 'insert'; }
+  /** Piano keys write into the editor (unless it is disabled). */
+  export function writing() { return !disabled; }
   export function writeKey(midi: number) { run(() => { editor.writeKey(midi); }); }
 
   // ── Live playing ─────────────────────────────────────────────────────────
@@ -106,7 +104,7 @@
   const now = () => performance.now() / 1000;
 
   export function liveOn(midi: number) {
-    if (disabled || editor.mode !== 'insert') return;
+    if (disabled) return;
     if (!engine?.active) {
       // A new session starts at the cursor; cells after it last as their measure's f and the line's resolution say.
       const seconds = editor.track(2048).map((spot) => spot.seconds);
@@ -178,17 +176,21 @@
   /** Sounds the note just written. */
   let lastWritten = 0;
   function preview() { if (lastWritten) onpreview?.(lastWritten); }
+  /** A note key: replaces the selected note, or writes a new one (or sets the octave or width after o or w). */
   function write(value: number) {
-    if (editor.pendingOctave || editor.pendingWidth !== null) { run(() => editor.digit(value)); return; }
-    let pitch = 0;
-    run(() => { pitch = editor.write(pitchOf(editor.octave, value)); });
+    let pitch: number | undefined;
+    run(() => { pitch = editor.digit(value); });
+    if (pitch === undefined) return;
     lastWritten = pitch;
     preview();
   }
-  /** Enter: the next timeframe, unless a focused control (a piano key, a button) takes the Enter itself. */
+  /**
+   * Enter: the next timeframe, unless a focused control (a piano key, a button) takes the Enter
+   * itself. A closed field of the status line keeps the focus once applied: Enter is the editor's.
+   */
   function next() {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active.closest('button, input, textarea, select, [role="button"]')) return;
+    if (active instanceof HTMLElement && !active.closest('.editor-info') && active.closest('button, input, textarea, select, [role="button"]')) return;
     run(() => editor.next());
   }
   // Up and Down go to the next higher or lower note (then on into the next or previous frame).
@@ -241,7 +243,7 @@
       editor.project = newProject();
       editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
       editor.octave = 4;
-      editor.setMode('insert');
+      editor.cancelPrefix();
       editor.message = 'new project';
     });
   }
@@ -392,8 +394,8 @@
     return {
       measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
       cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(), hand: cursor.hand,
-      octave: editor.octave, pending: editor.pendingOctave, widthCells: editor.widthCells(), pendingWidth: editor.pendingWidth,
-      mode: editor.mode, message: editor.message, dual: project.dual,
+      octave: editor.octave, pending: editor.pendingOctave, pendingInsert: editor.pendingInsert, widthCells: editor.widthCells(), pendingWidth: editor.pendingWidth,
+      message: editor.message, dual: project.dual,
       title: project.title,
     };
   });
@@ -403,59 +405,57 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="editor-screen" aria-label="Editor" data-playing={playing} data-mode={status.mode} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
+<section class="editor-screen" aria-label="Editor" data-playing={playing} data-focused={focused} data-octave={status.octave} data-width={status.widthCells}
   onpointerdown={() => (onactivate ? onactivate() : focus())}>
   <InputFrame {frame}>
     <!-- The editor's tools: shown in the app toolbar while the editor is the active pane. -->
     <div class="editor-header" use:portal={toolsTarget}>
     <div class="editor-toolbar" role="toolbar" aria-label="Editor tools">
-      <span class="editor-mode" data-mode={status.mode}>{status.mode}</span>
-      {#if status.mode === 'insert'}
-        <!-- Insert mode: the note keys 0–b are typed straight into the sheet, so they have no
-             toolbar buttons; their bindings stay (hidden), with the other tools shown as buttons. -->
-        <div class="editor-typed" hidden>
-          {#each DIGITS as d}
-            <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
+      <!-- The note keys 0–b are typed straight into the sheet, so they have no toolbar buttons;
+           their bindings stay (hidden), with the other tools shown as buttons. -->
+      <div class="editor-typed" hidden>
+        {#each DIGITS as d}
+          <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
+        {/each}
+        {#if status.pendingWidth !== null}
+          {#each WIDTH_DIGITS as d}
+            <StaticInteractable keys={d.toString(16)} on_close={() => run(() => editor.digit(d))}>{d.toString(16)}</StaticInteractable>
           {/each}
-          {#if status.pendingWidth !== null}
-            {#each WIDTH_DIGITS as d}
-              <StaticInteractable keys={d.toString(16)} on_close={() => run(() => editor.digit(d))}>{d.toString(16)}</StaticInteractable>
-            {/each}
-          {/if}
-        </div>
-        <div class="editor-group">
-          <StaticButton keys="enter" on_close={next}>next</StaticButton>
-          <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>delete</StaticButton>
-          <StaticButton keys="-" on_close={() => run(() => editor.lengthen())}>lengthen</StaticButton>
-        </div>
-        <div class="editor-group" aria-label="Octave">
-          <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>
-          <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
-          <span class="editor-value" data-field="octave" style:color={octaveLineColor(status.octave)}>{status.octave}</span>
-          <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>raise</StaticButton>
-        </div>
-        <div class="editor-group" aria-label="Width">
-          <StaticButton keys="w" on_close={() => run(() => editor.widthPrefix())}>width{status.pendingWidth !== null ? `…${status.pendingWidth}` : ''}</StaticButton>
-          <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
-          <span class="editor-value" data-field="width">{status.widthCells}/{status.cells}</span>
-          <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
-        </div>
-      {:else}
-        <!-- Normal mode: jump, configure, measures, streams and the project. -->
-        <div class="editor-group">
-          <StaticButton keys="i" on_close={() => run(() => editor.setMode('insert'))}>insert</StaticButton>
-          <StaticButton keys="x" on_close={() => run(() => editor.clear())}>clear</StaticButton>
-          <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
-          <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
-          <StaticButton keys="h" on_close={() => run(() => editor.toggleDual())}>{status.dual ? 'one stream' : 'two streams'}</StaticButton>
-          {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
+        {/if}
+      </div>
+      <div class="editor-group">
+        <StaticButton keys="i" on_close={() => run(() => editor.insertPrefix())}>insert{status.pendingInsert ? '…' : ''}</StaticButton>
+        <StaticButton keys="enter" on_close={next}>next</StaticButton>
+        <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>delete</StaticButton>
+        <StaticButton keys="-" on_close={() => run(() => editor.lengthen())}>lengthen</StaticButton>
+        <StaticButton keys="x" on_close={() => run(() => editor.clear())}>clear</StaticButton>
+      </div>
+      <div class="editor-group" aria-label="Octave">
+        <StaticButton keys="o" on_close={() => run(() => editor.octavePrefix())}>octave{status.pending ? '…' : ''}</StaticButton>
+        <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
+        <span class="editor-value" data-field="octave" style:color={octaveLineColor(status.octave)}>{status.octave}</span>
+        <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>raise</StaticButton>
+      </div>
+      <div class="editor-group" aria-label="Width">
+        <StaticButton keys="w" on_close={() => run(() => editor.widthPrefix())}>width{status.pendingWidth !== null ? `…${status.pendingWidth}` : ''}</StaticButton>
+        <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
+        <span class="editor-value" data-field="width">{status.widthCells}/{status.cells}</span>
+        <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
+      </div>
+      <div class="editor-group" aria-label="Measures and streams">
+        <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
+        <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
+        <StaticButton keys="t" on_close={() => run(() => editor.toggleDual())}>{status.dual ? 'one stream' : 'two streams'}</StaticButton>
+        {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
+        <!-- While a width is typed, e and f are its digits: the project menu waits. -->
+        {#if status.pendingWidth === null}
           <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
             { label: 'new project', on_select: reset },
             { label: 'import (json, midi, musicxml)', on_select: () => fileInput?.click() },
             { label: 'export json', on_select: exportJson },
           ]} />
-        </div>
-      {/if}
+        {/if}
+      </div>
       <div class="editor-group" aria-label="Playback">
         <StaticButton keys="p" on_close={togglePlay}>{playing ? 'pause' : 'play'}</StaticButton>
         <SubKeyframe label="playback" enterTrigger="y" class="toolbar-menu editor-playback">
@@ -477,24 +477,29 @@
         <StaticButton keys="arrowup" on_close={up}><span class="visually-hidden">up</span></StaticButton>
         <StaticButton keys="arrowdown" on_close={down}><span class="visually-hidden">down</span></StaticButton>
         {#if focused}
-          <StaticButton keys="escape" on_close={() => (status.mode === 'insert' ? run(() => editor.setMode('normal')) : leave())}>
-            {status.mode === 'insert' ? 'normal' : '◂ editor'}</StaticButton>
+          <StaticButton keys="escape" on_close={() => (status.pending || status.pendingWidth !== null || status.pendingInsert ? run(() => editor.cancelPrefix()) : leave())}>
+            ◂ editor</StaticButton>
         {/if}
       </div>
     </div>
     <div class="editor-info" role="status">
-      {#if focused && status.mode === 'normal'}
+      {#if focused}
         <!-- Fields that configure: each opens with its key, Enter or Escape applies. -->
         <label>measure <NumberBox label="measure" value={status.measure} min={1} max={Math.max(2, status.measures)} enterTrigger="g"
           onchange={(value) => { run(() => editor.jump(value)); void lineBox?.enter(); }} />/{status.measures}</label>
-        <label>line <NumberBox bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="l"
+        <label>line <NumberBox bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="n"
           onchange={(value) => run(() => editor.jump(status.measure, value))} /></label>
         <label>measure resolution <NumberBox label="measure resolution" value={status.resolution} min={1} max={96} enterTrigger="rm"
           onchange={(value) => run(() => editor.setMeasureResolution(value))} /></label>
         <label>line resolution <NumberBox label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
           onchange={(value) => run(() => editor.setLineResolution(value))} /></label>
-        <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
-          onchange={(value) => run(() => editor.setF(value))} /></label>
+        <!-- While a width is typed, f is its digit: the field waits. -->
+        {#if status.pendingWidth === null}
+          <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
+            onchange={(value) => run(() => editor.setF(value))} /></label>
+        {:else}
+          <span data-field="f">{formatF(status.f)}</span>
+        {/if}
       {:else}
         <span data-field="measure">measure {status.measure}/{status.measures}</span>
         <span data-field="line">line {status.line}</span>
@@ -585,7 +590,7 @@
                     {#if !playing && view.cursor && view.cursor.measure === measure}
                       {@const slot = stacked.tops.get(view.cursor.note) ?? 0}
                       {@const h = stacked.heights.get(view.cursor.note) ?? P}
-                      <rect bind:this={cursorRect} class="editor-cursor" data-mode={status.mode} data-measure={measure.index} data-line={editor.cursor.line}
+                      <rect bind:this={cursorRect} class="editor-cursor" data-measure={measure.index} data-line={editor.cursor.line}
                         data-cell={editor.cursor.cell} x={view.cursor.from * U + 1} width={(view.cursor.to - view.cursor.from) * U - 2}
                         y={inverted ? height - slot - h : slot} height={h} />
                     {/if}
@@ -648,8 +653,6 @@
   .editor-info label { display: inline-flex; align-items: center; gap: .25rem; }
   .editor-message { color: var(--tertiary); }
   .editor-group { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
-  .editor-mode { font-weight: bold; min-width: 6ch; }
-  .editor-mode[data-mode='normal'] { color: var(--tertiary); }
   .editor-value { min-width: 1ch; text-align: center; font-weight: bold; }
   .editor-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: .5rem; }
   .editor-streams { display: flex; flex-direction: column; gap: calc(var(--min-box) / 2); padding-bottom: var(--min-box); }
@@ -690,10 +693,9 @@
   .sheet-note { stroke-width: 0; }
   .sheet-note.unconfirmed { fill: none !important; stroke-width: 1px; stroke-opacity: .5; }
   .live-head { stroke: var(--primary); stroke-width: 2; pointer-events: none; }
-  /* The cursor is a highlight, like the playhead: insert mode a little stronger than normal mode. */
+  /* The cursor is a highlight, like the playhead, a little stronger. */
   .editor-cursor, .editor-playhead { fill: var(--primary); pointer-events: none; }
   .editor-cursor { fill-opacity: .3; }
-  .editor-cursor[data-mode='normal'] { fill-opacity: .15; }
   [data-focused='false'] .editor-cursor { fill: var(--tertiary); fill-opacity: .2; }
   .editor-playhead { fill-opacity: .15; }
 </style>

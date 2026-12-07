@@ -72,8 +72,8 @@ One toolbar sits on top, in two modes:
   number can be on, side by side, and the choice is remembered per browser. The keyboard pane
   has no tools.
 - **Pane tools**: the tools of the active pane, the sheet's or the editor's. **Escape** (the
-  **◂ sheet** / **◂ editor** button; in the editor's insert mode it first returns to normal
-  mode) goes back to the app tools.
+  **◂ sheet** / **◂ editor** button; in the editor it first cancels a pending **i**, **o** or
+  **w**) goes back to the app tools.
 
 The **active pane** is the one last activated: shown from the views menu, entered from the
 toolbar or clicked (its enter button is underlined). While a pane's tools are showing, moving the
@@ -290,7 +290,7 @@ like the sheet would export (it follows **Sheet pane → Order**, line widths an
 line**). Its tools, with its status line, show on the app toolbar while it is the active pane
 (**editor ▸**, W, or click it); the note keys 0–b, typed straight into the sheet, have no buttons.
 The editor takes the keyboard in its own Keyflow input frame while its tools show, so app
-shortcuts wait until you leave it. It starts in **normal** mode; **i** starts writing. A new
+shortcuts wait until you leave it. There is one mode: every tool is always at hand. A new
 project is one measure of resolution 4 at `f=0.5`, with the cursor at its start. The project is
 saved in the browser.
 
@@ -302,22 +302,29 @@ independent of the measure's, so a triplet line beside a quintuplet line stays 3
 (not 15): the measure is drawn as wide as its finest line and each line's cells are spaced
 evenly across it.
 
-Insert mode:
+Writing:
 
-Insert mode writes one **timeframe** (cell) at a time, and the cursor works like a text cursor:
+The editor writes one **timeframe** (cell) at a time, and the cursor works like a text cursor:
 timeframes are the document's lines and the notes starting in a frame are its characters, from
-low to high. Dashes only draw how long a note lasts, so the cursor skips them.
+low to high. Dashes only draw how long a note lasts, so the cursor skips them. The cursor is
+always **on a note** (it selects that note) or **at the end of its frame** (just above the notes
+there), where new notes go.
 
-- **0–9, a, b** write that note in the current octave at the cursor and stack upward: the cursor
-  moves just above the new note, so **3 4** is the chord 3,4 (the cursor waits above the 4).
-  Typing with the cursor on a note inserts below it, like text: that note and the ones above
-  move up a line.
+- **0–9, a, b** with the cursor on a note **replace** it: the new pitch class in that note's own
+  octave, keeping its length (moved by octaves if the lines' pitch order needs it); the cursor
+  stays on it. At the end of a frame they write a new note in the current octave and the cursor
+  moves on above it, so **3 4** is the chord 3,4 (the cursor waits above the 4).
+- **i** then a key **inserts** a new note at the selected one, like text: that note and the ones
+  above move up a line, and the cursor stays on the note it was on (**i o 4 3** inserts a 3 of
+  octave 4). **Escape** cancels a pending **i**, **o** or **w**.
 - **Enter** moves to the next timeframe (one cell), whatever the width: a longer note only adds
   dashes, it does not move the next frame. On an empty frame Enter leaves a rest; past the
   measure's end it goes into the next measure (a new one past the last). The cursor lands above
   the notes still sounding there.
-- **-** with the cursor on a note makes it one timeframe longer (one more dash, across the
-  barline if it ends there); a note in the way on that line moves up a line.
+- **l** (or **-**) with the cursor on a note makes it one timeframe longer (one more dash, across
+  the barline if it ends there); a note in the way on that line moves up a line. **h** makes it
+  one timeframe shorter (down to one). **k** and **j** raise and lower it an octave, unless that
+  would break the lines' pitch order.
 - **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
   with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
   (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
@@ -330,16 +337,14 @@ low to high. Dashes only draw how long a note lasts, so the cursor skips them.
   on top) the higher note is below, so Down goes higher. Transposed, time runs down the page, so **Up** and **Down** go to
   the previous and next timeframe, and **Left** and **Right** go to the lower and higher note
   (reversed with Order: inverted).
-- The **width** is how long each written note lasts, a default like the octave: it starts at
+- The **width** is how long each new note lasts, a default like the octave: it starts at
   1/4 of a measure (one timeframe at the default resolution 4). **w** then hex digits sets it in
   timeframes of the cursor's line, with as many digits as the resolution needs to write
   resolution − 1 (one digit up to resolution 16, two from 17); all zeros means a whole measure.
-  **h** and **l** make it one timeframe shorter or longer, past a measure too. A note runs on
+  At the end of a frame, **h** and **l** make it one timeframe shorter or longer, past a measure too. A note runs on
   across barlines and is never cut short: a note already further along its line moves up a line.
-- The octave starts at 4. **o** then a digit sets it (**o 5 4**: octave 5, then write 4);
-  **j** and **k** lower and raise it. Changing the octave moves the cursor within its frame to
-  where that octave belongs (under the lowest note at or above it), so the note you type next
-  lands where you mean it. A keyboard-pane key does the same with its own pitch.
+- The octave for new notes starts at 4. **o** then a digit sets it (**o 5 4**: octave 5, then
+  write 4); at the end of a frame, **j** and **k** lower and raise it.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
   octaves (3 written over 3 becomes the next octave's 3).
 - **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine
@@ -353,9 +358,8 @@ low to high. Dashes only draw how long a note lasts, so the cursor skips them.
   cells of 0 and b in octave 5 are written and the cursor moves past them. Releasing the last key
   writes; a pause between separate notes is not written (use Enter or the arrows for rests). The
   played key's octave becomes the current octave. Typed digits sound briefly.
-- **Escape** switches to normal mode.
 
-In both modes:
+Everything else:
 
 - **p** plays the project (with Settings → Sheet pane's playback instrument; there is no
   metronome in the editor) and **p** again stops it. Play starts at the cursor by default and
@@ -363,18 +367,15 @@ In both modes:
   puts the highlight back on the cursor, so **p** plays from there again.
 - **y** opens the **playback** menu: start from the cursor or the beginning, and the speed. Both
   are saved in the browser.
-- The cursor is a highlight like the playhead: stronger in insert mode, lighter in normal mode,
-  grey while the editor does not have the keyboard.
-
-Normal mode:
-
-- **i** returns to insert mode; **Escape** leaves the editor (back to the app tools).
+- The cursor is a highlight like the playhead, grey while the editor does not have the keyboard.
+- **Escape** leaves the editor (back to the app tools).
 - **g** jumps to a measure (a Keyflow `NumberBox`; Enter applies), then asks for a line of it
-  (**l** asks for a line directly).
+  (**n** asks for a line directly).
 - **rm** sets the measure's resolution and **rl** the line's own resolution; existing notes keep
-  their place at the nearest cell. **f** sets the measure's f (later measures keep it).
+  their place at the nearest cell. **f** sets the measure's f (later measures keep it). While a
+  width is being typed after **w**, **e** and **f** are its hex digits instead.
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
-- **h** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
+- **t** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
   removes it when empty; **s** switches between the streams.
 - **e** opens the project menu: new project, import and export JSON. Export saves the
   project in the song format below, with each note's line and the lines' own resolutions.

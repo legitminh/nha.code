@@ -27,7 +27,6 @@ export type EditorMeasure = {
 };
 export type Project = { title: string; dual: boolean; measures: EditorMeasure[] };
 export type Cursor = { measure: number; hand: Hand; line: number; cell: number };
-export type Mode = 'insert' | 'normal';
 
 export const DEFAULT_RESOLUTION = 4;
 export const DEFAULT_OCTAVE = 4;
@@ -84,7 +83,6 @@ function place(items: Segment[], resolution: number): Cell[] {
 export class Editor {
   project: Project;
   cursor: Cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
-  mode: Mode = 'insert';
   octave = DEFAULT_OCTAVE;
   /** `o` was pressed: the next digit sets the octave. */
   pendingOctave = false;
@@ -92,6 +90,8 @@ export class Editor {
   width = 1 / DEFAULT_RESOLUTION;
   /** `w` was pressed: the hex digits typed so far for the width; null when not entering one. */
   pendingWidth: string | null = null;
+  /** `i` was pressed: the next note key inserts a new note at the cursor instead of replacing the selected one. */
+  pendingInsert = false;
   /** A short note about the last command (why it did nothing, what it changed). */
   message = '';
 
@@ -168,13 +168,16 @@ export class Editor {
     return pitch;
   }
 
-  // ── Writing (insert mode) ────────────────────────────────────────────────
+  // ── Writing ──────────────────────────────────────────────────────────────
   //
-  // Insert mode writes a timeframe at a time. Digits stack a chord at the cursor's frame from
-  // low to high: each note goes on the cursor's line, then the cursor moves up to the next free
-  // line of the same frame. Enter moves to the next timeframe. Every note lasts the current
-  // width (a fraction of a measure, like the octave a default that w, h and l change); the
-  // dashes after it only draw that length, so stacking and deleting skip them.
+  // The editor writes a timeframe at a time. The cursor is always on a note (it selects that
+  // note) or at the end of its frame (the slot above the notes there). A note key replaces the
+  // selected note; at the end of the frame it writes a new note and the cursor moves on above
+  // it, so digits stack a chord from low to high. `i` then a key inserts a new note at the
+  // selected one instead. Enter moves to the next timeframe. A new note lasts the current width
+  // (a fraction of a measure, like the octave a default); the dashes after it only draw that
+  // length, so stacking and deleting skip them. On a note, h / l and j / k change that note's
+  // length and octave; at the end of a frame, the width and the octave for new notes.
 
   /** Hex digits `w` asks for at a resolution: enough to write resolution − 1 (16 → 1, 17 → 2). */
   widthDigits(resolution = this.resolutionOf()) { return Math.max(1, (resolution - 1).toString(16).length); }
@@ -182,10 +185,10 @@ export class Editor {
   widthCells(resolution = this.resolutionOf()) { return Math.max(1, Math.round(this.width * resolution + EPSILON)); }
 
   /**
-   * A digit key, 0–f: sets the octave after `o`, collects the width after `w`, otherwise writes
-   * that note (0–b) in the current octave.
+   * A digit key, 0–f: sets the octave after `o`, collects the width after `w`, otherwise types
+   * that note (0–b, see typeNote). Returns the pitch written, if any.
    */
-  digit(value: number) {
+  digit(value: number): number | undefined {
     if (this.pendingWidth !== null) {
       const r = this.resolutionOf();
       this.pendingWidth += value.toString(16);
@@ -200,12 +203,48 @@ export class Editor {
       this.pendingOctave = false;
       if (value > MAX_OCTAVE) { this.message = `no octave ${value.toString(16)}`; return; }
       this.octave = value;
-      this.relocate(pitchOf(value, 0));
       this.message = `octave ${value}`;
       return;
     }
     if (value > 11) return;
-    this.write(pitchOf(this.octave, value));
+    return this.typeNote(value);
+  }
+
+  /** The note starting under the cursor: the selected note (none at the end of a frame or on a dash). */
+  selected() {
+    const cell = this.cellValue();
+    return cell && cell !== 'hold' ? cell : undefined;
+  }
+
+  /**
+   * A note key (0–b): replaces the selected note's pitch, in its own octave, keeping its length.
+   * At the end of a frame, or after `i`, writes a new note in the current octave (see write).
+   */
+  typeNote(value: number) {
+    const note = this.selected();
+    if (note && !this.pendingInsert) return this.replace(pitchOf(octaveOfMidi(note.midi), value));
+    return this.write(pitchOf(this.octave, value));
+  }
+
+  /** The selected note becomes `midi` (moved by octaves to keep the lines in pitch order). */
+  replace(midi: number) {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    this.pendingInsert = false;
+    const note = this.selected();
+    if (!note) return this.write(midi);
+    const pitch = this.fit(midi);
+    note.midi = pitch;
+    this.message = pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
+    return pitch;
+  }
+
+  /** `i`: the next note key inserts a new note at the cursor (below the selected note) instead of replacing it. */
+  insertPrefix() {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    this.pendingInsert = true;
+    this.message = 'insert: type 0–b';
   }
 
   /**
@@ -218,6 +257,7 @@ export class Editor {
   write(midi: number) {
     this.pendingOctave = false;
     this.pendingWidth = null;
+    this.pendingInsert = false;
     const at = { ...this.cursor };
     const [moment] = this.span(at);
     if (this.cellValue(at) !== null && !this.shiftUp(at.measure, at.hand, moment, at.line)) {
@@ -238,10 +278,15 @@ export class Editor {
     return pitch;
   }
 
-  /** A piano key: its own octave becomes the current octave; the cursor moves to where its pitch belongs, then it is written. */
+  /**
+   * A piano key: its own octave becomes the current octave. It replaces the selected note; at the
+   * end of a frame the cursor first moves to where its pitch belongs, and it is written there;
+   * after `i` it is inserted at the cursor.
+   */
   writeKey(midi: number) {
     this.octave = octaveOfMidi(midi);
-    this.relocate(midi + .5);
+    if (this.selected() && !this.pendingInsert) return this.replace(midi);
+    if (!this.pendingInsert) this.relocate(midi + .5);
     return this.write(midi);
   }
 
@@ -270,6 +315,7 @@ export class Editor {
   next() {
     this.pendingOctave = false;
     this.pendingWidth = null;
+    this.pendingInsert = false;
     const r = this.resolutionOf();
     const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / r);
     this.placeCursor(target.measure, target.at);
@@ -286,6 +332,7 @@ export class Editor {
   backspace() {
     this.pendingOctave = false;
     this.pendingWidth = null;
+    this.pendingInsert = false;
     const { measure, hand, line } = this.cursor;
     const [at] = this.span();
     const starts = this.startsAt(measure, hand, at);
@@ -318,16 +365,17 @@ export class Editor {
   }
 
   /**
-   * `-` with the cursor on a note: the note lasts one timeframe longer (one more dash, across
+   * `l` or `-` with the cursor on a note: the note lasts one timeframe longer (one more dash, across
    * the barline if it ends there). A note already in the way on that line moves up a line.
    */
   lengthen() {
     this.pendingOctave = false;
     this.pendingWidth = null;
+    this.pendingInsert = false;
     const { measure, hand, line } = this.cursor;
     const [at] = this.span();
     const start = this.startsAt(measure, hand, at).find((item) => item.line === line);
-    if (!start) { this.message = '- lengthens the note under the cursor'; return; }
+    if (!start) { this.message = 'l lengthens the note under the cursor'; return; }
     const last = this.chain(measure, hand, line, start.cell).at(-1)!;
     let m = last.measure;
     let c = last.cell + 1;
@@ -344,25 +392,55 @@ export class Editor {
     this.message = '';
   }
 
+  /** h on a note: one timeframe shorter (its last dash goes), down to one timeframe. */
+  shorten() {
+    this.pendingOctave = false;
+    this.pendingWidth = null;
+    this.pendingInsert = false;
+    const { measure, hand, line, cell } = this.cursor;
+    if (!this.selected()) { this.message = 'h shortens the note under the cursor'; return; }
+    const cells = this.chain(measure, hand, line, cell);
+    if (cells.length < 2) { this.message = 'shortest: one timeframe'; return; }
+    const last = cells.at(-1)!;
+    this.stream(last.measure, hand).lines[line].cells[last.cell] = null;
+    if (last.measure !== measure) this.prune(last.measure, hand);
+    this.message = '';
+  }
+
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
     const touched = this.clearFrom(this.cursor);
     for (const m of touched) if (m !== this.cursor.measure) this.prune(m, this.cursor.hand);
   }
 
-  /** `o`: the next digit sets the octave (o 5 4 = octave 5, then write 4). */
+  /** `o`: the next digit sets the octave for new notes (o 5 4 = octave 5, then write 4). */
   octavePrefix() {
     this.pendingWidth = null;
     this.pendingOctave = true;
     this.message = 'octave: type 0–8';
   }
 
-  /** j / k: the current octave down or up one. */
+  /** j / k: the selected note an octave down or up; at the end of a frame, the octave for new notes. */
   shiftOctave(by: number) {
-    this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
     this.pendingOctave = false;
-    this.relocate(pitchOf(this.octave, 0));
+    this.pendingWidth = null;
+    if (this.selected()) { this.moveNoteOctave(by); return; }
+    this.octave = Math.max(MIN_OCTAVE, Math.min(MAX_OCTAVE, this.octave + by));
     this.message = `octave ${this.octave}`;
+  }
+
+  /** The selected note an octave down or up, unless that breaks the lines' pitch order (or the keyboard's range). */
+  private moveNoteOctave(by: number) {
+    const note = this.selected()!;
+    const pitch = note.midi + 12 * by;
+    const { measure, hand, line, cell } = this.cursor;
+    const fits = pitch >= A0 && pitch <= MAX_MIDI && this.chain(measure, hand, line, cell).every((spot) => {
+      const { lower, upper } = this.bounds({ measure: spot.measure, hand, line, cell: spot.cell });
+      return (lower === undefined || pitch > lower) && (upper === undefined || pitch < upper);
+    });
+    if (!fits) { this.message = by > 0 ? 'no room to raise: the lines keep pitch order' : 'no room to lower: the lines keep pitch order'; return; }
+    note.midi = pitch;
+    this.message = `octave ${octaveOfMidi(pitch)}`;
   }
 
   /** `w`: the next hex digits (as many as the resolution needs) set the width in timeframes. */
@@ -373,9 +451,14 @@ export class Editor {
     this.message = `width: type ${digits} hex digit${digits > 1 ? 's' : ''}`;
   }
 
-  /** h / l: the width one timeframe shorter or longer (at least one; a note can run on past its measure). */
+  /**
+   * h / l: the selected note one timeframe shorter or longer; at the end of a frame, the width
+   * for new notes (at least one timeframe; a note can run on past its measure).
+   */
   shiftWidth(by: number) {
     this.pendingWidth = null;
+    this.pendingOctave = false;
+    if (this.selected()) { if (by > 0) this.lengthen(); else this.shorten(); return; }
     const r = this.resolutionOf();
     this.setWidthCells(this.widthCells(r) + by, r);
   }
@@ -639,14 +722,11 @@ export class Editor {
     this.moveTo({ measure, hand, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
   }
 
-  /** The frame after the cursor's, or undefined past the last measure unless insert mode makes one. */
+  /** The frame after the cursor's: past the last measure, a new measure. */
   private nextFrame() {
     const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / this.resolutionOf());
-    if (target.measure >= this.project.measures.length) {
-      if (this.mode !== 'insert') return undefined;
-      while (target.measure >= this.project.measures.length) {
-        this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
-      }
+    while (target.measure >= this.project.measures.length) {
+      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
     return target;
   }
@@ -684,9 +764,9 @@ export class Editor {
     this.moveTo({ ...this.cursor, measure, line: target, cell: 0 });
   }
 
-  /** Normal mode: switch between the right and left hand's streams of a dual-stream project. */
+  /** Switch between the right and left hand's streams of a dual-stream project. */
   switchStream() {
-    if (!this.project.dual) { this.message = 'one stream: h adds the left hand'; return; }
+    if (!this.project.dual) { this.message = 'one stream: t adds the left hand'; return; }
     const hand: Hand = this.cursor.hand === 'right' ? 'left' : 'right';
     const lines = this.stream(this.cursor.measure, hand).lines;
     const line = Math.min(this.cursor.line, lines.length - 1);
@@ -696,7 +776,7 @@ export class Editor {
     this.message = `${hand} hand`;
   }
 
-  /** Normal mode: add or remove the left hand's stream (only when it is empty). */
+  /** Add or remove the left hand's stream (only when it is empty). */
   toggleDual() {
     if (!this.project.dual) {
       this.project.dual = true;
@@ -735,7 +815,7 @@ export class Editor {
     }
   }
 
-  // ── Configuring (normal mode) ────────────────────────────────────────────
+  // ── Configuring ──────────────────────────────────────────────────────────
 
   /** A measure's resolution: lines that follow it are re-cut, their notes kept at the nearest cell. */
   setMeasureResolution(resolution: number, index = this.cursor.measure) {
@@ -873,9 +953,9 @@ export class Editor {
     this.message = '';
   }
 
-  /** Insert or normal mode. An empty line under the cursor stays (normal mode can set its resolution) until the cursor leaves it. */
-  setMode(mode: Mode) {
-    this.mode = mode;
+  /** Escape: forget a half-typed octave, width or insert. */
+  cancelPrefix() {
+    this.pendingInsert = false;
     this.pendingOctave = false;
     this.pendingWidth = null;
     this.message = '';
