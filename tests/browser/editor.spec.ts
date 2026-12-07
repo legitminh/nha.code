@@ -136,9 +136,14 @@ test('line resolution, measure frequency, two streams, export and reload', async
   await type(page, 'f');
   await enterNumber(page, '0.25');
   await expect(page.locator('.editor-screen .sheet-mark').first()).toHaveText('f=0.25');
-  // Two streams (t); s switches to the left hand.
-  await type(page, 't', 's', 'b');
+  // Both hands show; the stream menu (s) picks the left hand to edit.
   await expect(page.locator('.editor-stream')).toHaveCount(2);
+  await type(page, 's');
+  await page.locator('.stream-list > button').click();
+  await page.getByRole('button', { name: /^\S+\s+left$/ }).click();
+  await expect(page.locator('[data-field="stream"]')).toHaveText('left');
+  while (await page.locator('.stream-menu').isVisible()) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
+  await type(page, 'b');
   const download = page.waitForEvent('download');
   await type(page, 'e');
   await page.getByRole('button', { name: /export json/ }).click();
@@ -152,6 +157,44 @@ test('line resolution, measure frequency, two streams, export and reload', async
   await page.reload();
   await expect(page.locator('.editor-stream')).toHaveCount(2);
   expect((await notes(page)).length).toBe(8);
+});
+
+test('the stream menu adds, renames, hides and mutes streams; Up and Down cross into the next stream', async ({ page }) => {
+  await page.goto('/');
+  await openEditor(page);
+  const streams = page.locator('.editor-stream');
+  await expect(streams).toHaveCount(2);
+  await expect(streams.first()).toHaveAttribute('data-hand', 'left');
+  // On the right hand's 3, Up (the lower note, above on screen) goes on into the left hand.
+  await type(page, '3', 'ArrowUp');
+  await expect(page.locator('.editor-stream[data-hand="right"] .editor-cursor')).toHaveCount(1);
+  await type(page, 'ArrowUp');
+  await expect(page.locator('.editor-stream[data-hand="left"] .editor-cursor')).toHaveCount(1);
+  await type(page, 'ArrowDown');
+  await expect(page.locator('.editor-stream[data-hand="right"] .editor-cursor')).toHaveCount(1);
+  // s: the stream menu. Add a stream (after the right hand; the cursor goes there) and rename it.
+  await type(page, 's');
+  await expect(page.locator('[data-field="target"]')).toHaveText('current: right');
+  await page.getByRole('button', { name: /add stream$/ }).click();
+  await expect(page.locator('[data-field="target"]')).toHaveText('current: stream 1');
+  await page.locator('.stream-rename button').click();
+  await page.waitForTimeout(100);
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('melody');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-field="target"]')).toHaveText('current: melody');
+  // Mute (the speaker crossed out), then hide it: the cursor goes to a shown stream.
+  await page.getByRole('button', { name: /mute$/ }).click();
+  await expect(page.getByRole('button', { name: /unmute$/ })).toHaveCount(1);
+  await page.getByRole('button', { name: /hide$/ }).click();
+  while (await page.locator('.stream-menu').isVisible()) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
+  await expect(streams).toHaveCount(2);
+  await expect(page.locator('[data-field="stream"]')).toHaveText('left');
+  // Saved with the project.
+  await page.reload();
+  await expect(page.locator('.editor-stream')).toHaveCount(2);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('nhacode:editor:project')!).streams.children.map((node: { name: string; hidden?: boolean; muted?: boolean }) => [node.name, !!node.hidden, !!node.muted]));
+  expect(saved).toEqual([['left', false, false], ['right', false, false], ['melody', true, true]]);
 });
 
 test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells show half opaque, release writes', async ({ page }) => {

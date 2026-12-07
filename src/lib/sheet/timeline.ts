@@ -1,4 +1,4 @@
-import { DEFAULT_F, lengthOf, onGrid, type GridMeasure, type Song } from './types.ts';
+import { DEFAULT_F, flattenStreams, lengthOf, onGrid, streamOf, type GridMeasure, type Song, type SongNote } from './types.ts';
 
 /** A position in the score: measure index, and how far into it as a fraction of a full measure. */
 export type Position = { measure: number; offset: number };
@@ -82,16 +82,21 @@ export class Timeline {
     this.duration = this.timeOf(this.total);
 
     const dynamics = this.dynamics();
+    // The editor's streams: a muted stream (or folder) is silent; volume scales its notes' output.
+    const gains = song.streams ? new Map(flattenStreams(song.streams).map(({ stream, gain }) => [stream.id, gain])) : undefined;
+    const gainOf = (note: SongNote) => gains?.get(streamOf(note)) ?? 1;
     // Grace notes: grouped by the moment and hand they lead into, played quickly just before it.
-    const graces = new Map<string, { id: string; midi: number; at: number }[]>();
+    const graces = new Map<string, { id: string; midi: number; at: number; gain: number }[]>();
     const sounding = new Map<number, { id: string; end: number }[]>();
     const notes: { id: string; midi: number; start: number; end: number; velocity: number; art: string[] }[] = [];
     this.grids.forEach((measure, m) => {
       measure.notes.forEach((note, n) => {
         const start = startOf(m, note.at);
+        const gain = gainOf(note);
+        if (gain <= 0) return;
         if (note.grace) {
-          const key = `${start.toFixed(9)}:${note.hand ?? 'right'}`;
-          graces.set(key, [...(graces.get(key) ?? []), { id: `${m}:${n}`, midi: note.midi, at: start }]);
+          const key = `${start.toFixed(9)}:${streamOf(note)}`;
+          graces.set(key, [...(graces.get(key) ?? []), { id: `${m}:${n}`, midi: note.midi, at: start, gain }]);
           return;
         }
         const end = startOf(m, note.at + note.len);
@@ -102,7 +107,7 @@ export class Timeline {
           return;
         }
         const art = note.art ?? [];
-        const velocity = Math.min(1, dynamics(start) + (art.includes('accent') ? ACCENT_BOOST : 0) + (art.includes('tenuto') ? TENUTO_BOOST : 0));
+        const velocity = gain * Math.min(1, dynamics(start) + (art.includes('accent') ? ACCENT_BOOST : 0) + (art.includes('tenuto') ? TENUTO_BOOST : 0));
         const item = { id: `${m}:${n}`, midi: note.midi, start, end, velocity, art };
         notes.push(item);
         sounding.set(note.midi, [...(sounding.get(note.midi) ?? []).filter((other) => other.end >= start - EPSILON), { id: item.id, end }]);
@@ -139,7 +144,7 @@ export class Timeline {
       const main = this.timeOf(run[0].at);
       run.forEach((grace, i) => {
         const time = Math.max(0, main - (run.length - i) * GRACE_MS);
-        const velocity = dynamics(grace.at) * .9;
+        const velocity = dynamics(grace.at) * .9 * grace.gain;
         this.events.push({ time, on: true, id: grace.id, midi: grace.midi, velocity });
         this.events.push({ time: time + GRACE_MS, on: false, id: grace.id, midi: grace.midi, velocity: 0 });
       });

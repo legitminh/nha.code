@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fromSong } from '../src/lib/editor/model.ts';
+import { fromSong, streamIds } from '../src/lib/editor/model.ts';
 import { readMidi } from '../src/lib/import/midi.ts';
 import { toSong } from '../src/lib/import/score.ts';
 
@@ -15,7 +15,8 @@ for (const id of ['rubia', 'qi-feng-le']) {
     assert.deepEqual(JSON.parse(JSON.stringify(song.measures)), want.measures);
     // And it opens in the editor: both hands, every note on a line.
     const project = fromSong(song);
-    assert.equal(project.dual, true);
+    assert.deepEqual(streamIds(project.streams), ['left', 'right']);
+    assert.ok(project.measures.some((measure) => measure.streams.left.lines.some((line) => line.cells.some((cell) => cell !== null))));
     assert.equal(project.measures.length, want.measures.length);
   });
 }

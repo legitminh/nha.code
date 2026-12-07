@@ -18,6 +18,8 @@ export type SongNote = {
   tied?: boolean;
   /** Which hand plays it; omitted means the right hand. */
   hand?: 'left';
+  /** The editor stream it belongs to, when that is not a hand (see Song.streams); see streamOf. */
+  stream?: string;
   /** A grace note: no written length, played quickly just before the note it leads into. */
   grace?: boolean;
   /** Articulations from the score. */
@@ -43,8 +45,8 @@ export type SongMeasure = {
   f?: number;
   /** Changes of f inside the measure. */
   rates?: { at: number; f: number }[];
-  /** Per-hand resolution of each editor line (level); 0 or missing uses the measure's. */
-  levels?: Partial<Record<Hand, number[]>>;
+  /** Per-stream (hand) resolution of each editor line (level); 0 or missing uses the measure's. */
+  levels?: Record<string, number[]>;
   notes: SongNote[];
   marks?: SongMark[];
   /** Sustain pedal marks: start (down), stop (up), change (up and straight back down). */
@@ -77,7 +79,37 @@ export type Song = {
   tags?: string[];
   source?: { dataset: string; path: string; url?: string; license?: string };
   measures: SongMeasure[];
+  /** The editor's streams, organized in folders (from the editor); without it, the two hands. */
+  streams?: StreamFolder;
 };
+
+/** An editor stream: one hand's (or voice's) notes, shown as one stream of the sheet. */
+export type StreamEntry = { kind: 'stream'; id: string; name: string; hidden?: boolean; muted?: boolean; volume?: number };
+/** A folder of streams and folders. Hidden, muted and volume apply to everything in it. */
+export type StreamFolder = { kind: 'folder'; id: string; name: string; hidden?: boolean; muted?: boolean; volume?: number; children: StreamNode[] };
+export type StreamNode = StreamEntry | StreamFolder;
+
+/** The stream a note belongs to: its `stream`, else its hand. */
+export const streamOf = (note: SongNote) => note.stream ?? note.hand ?? 'right';
+
+/** The default streams: the left hand above the right, in the root folder. */
+export const defaultStreams = (): StreamFolder => ({ kind: 'folder', id: 'root', name: 'root', children: [
+  { kind: 'stream', id: 'left', name: 'left' },
+  { kind: 'stream', id: 'right', name: 'right' },
+] });
+
+/** Every stream of a tree in display order (top to bottom), with whether it shows and how loud it plays. */
+export function flattenStreams(tree: StreamFolder) {
+  const out: { stream: StreamEntry; visible: boolean; gain: number }[] = [];
+  const walk = (node: StreamNode, visible: boolean, gain: number) => {
+    const shown = visible && !node.hidden;
+    const loud = node.muted ? 0 : gain * (node.volume ?? 1);
+    if (node.kind === 'stream') out.push({ stream: node, visible: shown, gain: loud });
+    else for (const child of node.children) walk(child, shown, loud);
+  };
+  walk(tree, true, 1);
+  return out;
+}
 
 /** A new project's speed: half a measure per second. */
 export const DEFAULT_F = 0.5;
@@ -88,7 +120,7 @@ export const cellsOf = (measure: SongMeasure) => measure.cells ?? measure.resolu
 export const lengthOf = (measure: SongMeasure) => cellsOf(measure) / measure.resolution;
 /** The resolution a note is counted in: its level's, else the measure's. */
 export const noteResolution = (measure: SongMeasure, note: SongNote) =>
-  measure.levels?.[note.hand ?? 'right']?.[note.level ?? 0] || measure.resolution;
+  measure.levels?.[streamOf(note)]?.[note.level ?? 0] || measure.resolution;
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export const lcm = (a: number, b: number) => (a / gcd(a, b)) * b;

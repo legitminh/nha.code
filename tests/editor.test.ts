@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Editor, fromSong, newProject, parseProject, pitchOf, toSong } from '../src/lib/editor/model.ts';
 import { Timeline } from '../src/lib/sheet/timeline.ts';
+import { flattenStreams } from '../src/lib/sheet/types.ts';
 
 /** Cells of a line as text: digits for notes (octave ignored), - for holds, . for empty. */
-const text = (editor: Editor, measure = 0, line = 0, hand: 'right' | 'left' = 'right') =>
+const text = (editor: Editor, measure = 0, line = 0, hand = 'right') =>
   editor.project.measures[measure].streams[hand].lines[line].cells.map((cell) =>
     cell === null ? '.' : cell === 'hold' ? '-' : ((cell.midi - 21) % 12).toString(16)).join('');
 const midis = (editor: Editor, measure = 0, line = 0) =>
@@ -15,7 +16,7 @@ test('a new project is one measure of resolution 4 at f=0.5, cursor at its start
   assert.equal(editor.project.measures.length, 1);
   assert.equal(editor.project.measures[0].resolution, 4);
   assert.equal(editor.project.measures[0].f, 0.5);
-  assert.deepEqual(editor.cursor, { measure: 0, hand: 'right', line: 0, cell: 0 });
+  assert.deepEqual(editor.cursor, { measure: 0, stream: 'right', line: 0, cell: 0 });
   assert.equal(editor.octave, 4);
 });
 
@@ -32,9 +33,9 @@ test('digits stack a chord in one frame, low to high; Enter moves to the next fr
   const editor = new Editor(newProject());
   type(editor, '3');
   // The cursor waits above the 3, in the same frame.
-  assert.deepEqual(editor.cursor, { measure: 0, hand: 'right', line: 1, cell: 0 });
+  assert.deepEqual(editor.cursor, { measure: 0, stream: 'right', line: 1, cell: 0 });
   type(editor, '4');
-  assert.deepEqual(editor.cursor, { measure: 0, hand: 'right', line: 2, cell: 0 });
+  assert.deepEqual(editor.cursor, { measure: 0, stream: 'right', line: 2, cell: 0 });
   assert.equal(text(editor, 0, 0), '3...');
   assert.equal(text(editor, 0, 1), '4...');
   // 4 over 3 is already higher; 2 over 4 goes up an octave.
@@ -42,12 +43,12 @@ test('digits stack a chord in one frame, low to high; Enter moves to the next fr
   type(editor, '2');
   assert.equal(midis(editor, 0, 2)[0], pitchOf(5, 2));
   type(editor, '.');
-  assert.deepEqual(editor.cursor, { measure: 0, hand: 'right', line: 0, cell: 1 });
+  assert.deepEqual(editor.cursor, { measure: 0, stream: 'right', line: 0, cell: 1 });
   // The empty line the cursor left above the chord is gone again.
   assert.equal(editor.project.measures[0].streams.right.lines.length, 3);
   type(editor, 'a . b . 0 .');
   assert.equal(text(editor), '3ab0');
-  assert.deepEqual(editor.cursor, { measure: 1, hand: 'right', line: 0, cell: 0 });
+  assert.deepEqual(editor.cursor, { measure: 1, stream: 'right', line: 0, cell: 0 });
   assert.equal(editor.project.measures[1].resolution, 4);
 });
 
@@ -120,7 +121,7 @@ test('a long note holds across the barline; a note above it starts one width on'
   // Back to quarters: Enter goes one quarter on, where the 0 is still held; 5 stacks above it.
   editor.shiftWidth(-3);
   type(editor, '.');
-  assert.deepEqual(editor.cursor, { measure: 1, hand: 'right', line: 1, cell: 0 });
+  assert.deepEqual(editor.cursor, { measure: 1, stream: 'right', line: 1, cell: 0 });
   type(editor, '5');
   assert.equal(text(editor, 1, 1), '5...');
 });
@@ -289,6 +290,7 @@ test('h and l make the selected note a timeframe shorter or longer; at the end o
 
 test('arrows move like in a text document, skipping dashes', () => {
   const editor = new Editor(newProject());
+  editor.toggleHidden('left');  // one stream shown: Up and Down go on into the next frame
   editor.shiftWidth(1);
   type(editor, '3 7 .');      // a half-note chord; frame 1 holds only its dashes
   editor.shiftWidth(-1);
@@ -310,6 +312,91 @@ test('arrows move like in a text document, skipping dashes', () => {
   assert.deepEqual([editor.cursor.cell, editor.cursor.line], [1, 3]);  // frame 1 has one note: its slot
   editor.frameStep(-1);
   assert.deepEqual([editor.cursor.cell, editor.cursor.line], [0, 1]);
+});
+
+test('Up and Down go on into the next shown stream before the next timeframe', () => {
+  const editor = new Editor(newProject());
+  type(editor, '3 7');                       // right hand: 3 and 7, the cursor above them
+  editor.pick('left');
+  type(editor, '0');                         // left hand: 0
+  editor.pick('right');                      // on its line nearest the cursor's: the 7
+  assert.deepEqual([editor.cursor.stream, editor.cursor.line], ['right', 1]);
+  editor.nodeStep(-1);                       // the 3
+  // Lower than the right hand's lowest note: the left hand above it on screen, at its top.
+  editor.nodeStep(-1);
+  assert.deepEqual([editor.cursor.stream, editor.cursor.line, editor.cursor.cell], ['left', 1, 0]);
+  editor.nodeStep(-1);
+  assert.deepEqual([editor.cursor.stream, editor.cursor.line], ['left', 0]);
+  assert.equal(editor.nodeStep(-1), false);  // the first stream at the first frame
+  // Higher: back into the right hand at its lowest note, up through it, then the next frame's first stream.
+  editor.nodeStep(1); editor.nodeStep(1);
+  assert.deepEqual([editor.cursor.stream, editor.cursor.line], ['right', 0]);
+  editor.nodeStep(1); editor.nodeStep(1); editor.nodeStep(1);
+  assert.deepEqual([editor.cursor.stream, editor.cursor.line, editor.cursor.cell], ['left', 0, 1]);
+  // A hidden stream is skipped.
+  editor.toggleHidden('left');
+  assert.equal(editor.cursor.stream, 'right');
+  assert.deepEqual(editor.visibleStreams(), ['right']);
+});
+
+test('streams live in folders: add, rename, move, en-folder, de-folder, relocate, hide, mute and volume', () => {
+  const editor = new Editor(newProject());
+  const tree = () => editor.nodes().map(({ node, depth }) => `${'  '.repeat(depth)}${node.name}`);
+  assert.deepEqual(tree(), ['root', '  left', '  right']);
+  // A new stream goes after the cursor's (right) and the cursor goes there; every measure has it.
+  editor.addStream();
+  assert.deepEqual(tree(), ['root', '  left', '  right', '  stream 1']);
+  assert.equal(editor.cursor.stream, 'stream-1');
+  assert.ok(editor.project.measures[0].streams['stream-1']);
+  editor.rename('melody');
+  editor.moveNode(-1);
+  assert.deepEqual(tree(), ['root', '  left', '  melody', '  right']);
+  editor.enfolder();
+  assert.deepEqual(tree(), ['root', '  left', '  folder 1', '    melody', '  right']);
+  editor.defolder();
+  assert.deepEqual(tree(), ['root', '  left', '  folder 1', '  melody', '  right']);
+  editor.relocateNode('folder-1');
+  assert.deepEqual(tree(), ['root', '  left', '  folder 1', '    melody', '  right']);
+  assert.deepEqual(editor.parentsFor('folder-1').map(({ node }) => node.id), ['root']);  // not into itself
+  // A picked folder is the target: a stream added to it goes inside; moving it moves what is in it.
+  editor.pick('folder-1');
+  editor.rename('voices');
+  editor.addStream();
+  assert.deepEqual(tree(), ['root', '  left', '  voices', '    melody', '    stream 1', '  right']);
+  editor.pick('folder-1');
+  editor.moveNode(1);
+  assert.deepEqual(editor.visibleStreams(), ['left', 'right', 'stream-1', 'stream-2']);
+  // Hiding a folder hides what is in it; one stream always stays shown.
+  editor.toggleHidden();
+  assert.deepEqual(editor.visibleStreams(), ['left', 'right']);
+  editor.toggleHidden('left');
+  editor.toggleHidden('right');
+  assert.equal(editor.message, 'one stream stays shown');
+  assert.deepEqual(editor.visibleStreams(), ['right']);
+  // Mute and volume reach playback through the song's tree: a folder scales what is in it.
+  editor.pick('stream-1');                  // a hidden stream picked from the list shows again
+  assert.ok(editor.visibleStreams().includes('stream-1'));
+  editor.setVolume(.5, 'folder-1');
+  editor.setVolume(.5);
+  editor.toggleMuted('stream-2');
+  const song = toSong(editor.project);
+  assert.deepEqual(flattenStreams(song.streams!).map(({ stream, gain }) => [stream.id, gain]),
+    [['left', 1], ['right', 1], ['stream-1', .25], ['stream-2', 0]]);
+});
+
+test('streams round-trip through the song format; notes of a stream that is not a hand name it', () => {
+  const editor = new Editor(newProject());
+  editor.addStream();
+  editor.rename('bass');
+  type(editor, '5');
+  editor.toggleMuted();
+  const song = toSong(editor.project);
+  assert.deepEqual(song.measures[0].notes, [{ at: 0, len: 1, midi: pitchOf(4, 5), stream: 'stream-1' }]);
+  const back = parseProject(JSON.stringify(song));
+  assert.deepEqual(back.streams, editor.project.streams);
+  assert.deepEqual(back.measures[0].streams['stream-1'].lines[0], editor.project.measures[0].streams['stream-1'].lines[0]);
+  // Muted: playback skips it.
+  assert.equal(new Timeline(song).events.length, 0);
 });
 
 test('- with the cursor on a note lengthens it by a timeframe, across the barline, pushing a note in the way up', () => {
@@ -373,20 +460,13 @@ test('changing a measure resolution keeps notes at the nearest cell', () => {
   assert.equal(text(editor), '12');
 });
 
-test('arrow keys stay in the stream; t and s switch hands; f and measures are configurable', () => {
+test('f and measures are configurable', () => {
   const editor = new Editor(newProject());
-  editor.switchStream();
-  assert.equal(editor.cursor.hand, 'right');
-  editor.toggleDual();
-  editor.switchStream();
-  assert.equal(editor.cursor.hand, 'left');
-  editor.digit(0);
-  editor.toggleDual();
-  assert.equal(editor.project.dual, true); // the left hand has a note
   editor.setF(0.25);
   editor.addMeasure();
   assert.equal(editor.project.measures.length, 2);
   assert.equal(editor.fAt(1), 0.25);
+  assert.deepEqual(Object.keys(editor.project.measures[1].streams).sort(), ['left', 'right']);
   editor.deleteMeasure();
   assert.equal(editor.project.measures.length, 1);
 });

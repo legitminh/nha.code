@@ -332,8 +332,9 @@ there), where new notes go.
   into that frame, undoing the Enter.
 - **Left** and **Right** go to the previous and next timeframe (like Up and Down in a text
   document), keeping the cursor's place in the stack counted from the bottom. **Up** and
-  **Down** go to the next higher or lower note in the frame, then on into the next or previous
-  frame (like Left and Right in text). They follow the screen: with the default Order (octave 0
+  **Down** go to the next higher or lower note in the frame; past the last one, on into the
+  next shown stream above or below at the same moment (landing on its nearest note), and past
+  the last stream into the next or previous frame (like Left and Right in text). They follow the screen: with the default Order (octave 0
   on top) the higher note is below, so Down goes higher. Transposed, time runs down the page, so **Up** and **Down** go to
   the previous and next timeframe, and **Left** and **Right** go to the lower and higher note
   (reversed with Order: inverted).
@@ -378,8 +379,25 @@ Everything else:
   their place at the nearest cell. **f** sets the measure's f (later measures keep it). While a
   width is being typed after **w**, **e** and **f** are its hex digits instead.
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
-- **t** adds the left hand as a second stream (a mega stream like **Hands → Separate**), or
-  removes it when empty; **s** switches between the streams.
+- **Streams** are organized in **folders**. A new project has the left and right hands (left
+  above right) in a root folder; the cursor starts in the right hand. Each shown stream is drawn
+  as its own stream, top to bottom in folder order (reversed with Order: inverted). **s** opens
+  the **stream** menu. Its tools act on its **current** item: the cursor's stream, or a stream
+  or folder picked from its list.
+  - **current**: the stream or folder the tools act on.
+  - **stream**: the list of folders and streams, indented. Picking a stream moves the cursor
+    into it, to edit it (a hidden one shows again). Picking a folder makes it current.
+  - **rename**, then **move up** / **move down** among the items of its folder (the order
+    shown in the editor).
+  - **en-folder** puts it into a new folder in its place; **de-folder** takes it out of its
+    folder into the folder above.
+  - **add folder** and **add stream** add into the current folder, or after the current stream;
+    a new stream becomes the cursor's.
+  - **relocate** moves it into another folder (the list of folders).
+  - **hide** / **show** (a folder hides everything in it; one stream always stays shown).
+  - The speaker (🔈, 🔇 when muted) mutes it in playback, and the **volume** slider scales its
+    playback as a fraction of the instrument's output. A folder's mute and volume apply to
+    everything in it (volumes multiply).
 - **e** opens the project menu: new project, import and export JSON. Export saves the
   project in the song format below, with each note's line and the lines' own resolutions.
   **import** takes a project or song JSON, or a score as **MIDI** (`.mid`), **MusicXML**
@@ -394,9 +412,11 @@ Songs (`src/songs/*.json`) and editor projects share one measure-centric JSON fo
 version 2. Each measure has `resolution` (cells in a full measure), optional `cells` (a shorter
 measure: a pickup or a cut first ending), optional `f` (measures per second from there on) and
 `rates` (f changes inside the measure), and `notes` with `at` and `len` in cells, `midi`, and
-optional `hand`, `tied`, `grace`, `art` and `level` (the editor's line). `levels.right` /
-`levels.left` list a measure's lines' own resolutions (0 for the measure's); a note on such a
-line counts its cells in that resolution. `marks`, `pedals` and `rates` may sit between cells.
+optional `hand`, `stream`, `tied`, `grace`, `art` and `level` (the editor's line). A note of an
+editor stream that is not a hand names it in `stream`; the song's `streams` keeps the editor's
+tree of folders and streams (names, order, hidden, muted, volume), and playback mutes and scales
+notes by it. `levels.<stream>` (`levels.right`, `levels.left`, …) list a measure's lines' own
+resolutions (0 for the measure's); a note on such a line counts its cells in that resolution. `marks`, `pedals` and `rates` may sit between cells.
 `time` only groups the metronome's clicks into beats. `scripts/measure_format.py` documents the
 format and converts the older tick-based form (`python3 scripts/measure_format.py src/songs/*.json`);
 both song importers write version 2.

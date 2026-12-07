@@ -15,6 +15,8 @@
   import { LiveEngine, cellClock, type LiveGuess } from './live';
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
   import SideMarks from '../sheet/SideMarks.svelte';
+  import StreamMenu from './StreamMenu.svelte';
+  import { streamOf } from '../sheet/types';
 
   let { lineWidths, inverted = false, transposed = false, fold = true, textDirection = 'parallel', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
     lineWidths: LineWidths;
@@ -229,8 +231,7 @@
       const project = text.startsWith('{') ? parseProject(new TextDecoder().decode(data)) : fromSong(await importScore(data, file.name));
       if (project.title === 'untitled' || !project.title) project.title = file.name.replace(/\.[^.]+$/, '');
       run(() => {
-        editor.project = project;
-        editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+        editor.open(project);
         editor.message = `imported ${file.name}`;
       });
     } catch (cause) {
@@ -241,8 +242,7 @@
 
   function reset() {
     run(() => {
-      editor.project = newProject();
-      editor.cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+      editor.open(newProject());
       editor.octave = 4;
       editor.cancelPrefix();
       editor.message = 'new project';
@@ -285,11 +285,15 @@
       shown.writePlayed(guess.notes, pending);
     }
     const song = toSong(shown.project, 'editor', pending);
+    // Shown streams only, top to bottom: each is its own stream of the drawing.
+    const visible = editor.visibleStreams();
+    const showing = new Set(visible);
+    const measures = song.measures.map((measure) => ({ ...measure, notes: measure.notes.filter((note) => showing.has(streamOf(note))) }));
     // A folded stream is as long as the view is wide (transposed: tall); unfolded, it runs on.
     const columns = !fold ? Infinity : transposed ? Math.max(4, Math.floor((viewHeight - 24) / L)) : Math.max(4, Math.floor((width - 16) / CELL));
-    const systems = layoutSystems(song.measures, columns, editor.project.dual, transposed);
+    const systems = layoutSystems(measures, columns, visible, transposed);
     const { cursor } = editor;
-    const handName = editor.project.dual ? cursor.hand : 'both';
+    const handName = cursor.stream;
     let found: View['cursor'];
     let head: View['head'];
     if (guess) {
@@ -376,11 +380,12 @@
     const along = transposed ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width;
     const at = Math.max(0, Math.min(.999999, along));
     run(() => {
-      const target = hand === 'left' ? 'left' : 'right';
+      const target = hand;
+      editor.target = undefined;
       const lines = editor.stream(measure.index, target).lines;
       const line = Math.min(editor.cursor.line, lines.length - 1);
       const r = lineResolution(editor.measure(measure.index), lines[line]);
-      editor.moveTo({ measure: measure.index, hand: target, line, cell: Math.floor(at * r) });
+      editor.moveTo({ measure: measure.index, stream: target, line, cell: Math.floor(at * r) });
     });
     if (onactivate) onactivate(); else focus();
   }
@@ -395,9 +400,10 @@
     const measure = editor.measure();
     return {
       measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
-      cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(), hand: cursor.hand,
+      cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(),
+      stream: editor.find(cursor.stream)?.node.name ?? cursor.stream, streams: editor.visibleStreams().length,
       octave: editor.octave, pending: editor.pendingOctave, pendingInsert: editor.pendingInsert, widthCells: editor.widthCells(), pendingWidth: editor.pendingWidth,
-      message: editor.message, dual: project.dual,
+      message: editor.message,
       title: project.title,
     };
   });
@@ -447,8 +453,7 @@
       <div class="editor-group" aria-label="Measures and streams">
         <StaticButton keys="ma" on_close={() => run(() => editor.addMeasure())}>add measure</StaticButton>
         <StaticButton keys="md" on_close={() => run(() => editor.deleteMeasure())}>delete measure</StaticButton>
-        <StaticButton keys="t" on_close={() => run(() => editor.toggleDual())}>{status.dual ? 'one stream' : 'two streams'}</StaticButton>
-        {#if status.dual}<StaticButton keys="s" on_close={() => run(() => editor.switchStream())}>switch stream</StaticButton>{/if}
+        <StreamMenu {editor} {version} {run} {disabled} />
         <!-- While a width is typed, e and f are its digits: the project menu waits. -->
         {#if status.pendingWidth === null}
           <SubKeyframe label="project" enterTrigger="e" class="toolbar-menu editor-project" items={[
@@ -509,7 +514,7 @@
         <span data-field="resolution">resolution {status.resolution}{status.cells !== status.resolution ? ` (line ${status.cells})` : ''}</span>
         <span data-field="f">{formatF(status.f)}</span>
       {/if}
-      {#if status.dual}<span data-field="hand">{status.hand} hand</span>{/if}
+      {#if status.streams > 1}<span data-field="stream">{status.stream}</span>{/if}
       {#if status.message}<span class="editor-message" data-field="message">{status.message}</span>{/if}
     </div>
     </div>
@@ -547,7 +552,7 @@
               <!-- Transposed, the drawing swaps its axes: x runs down the page. -->
               <svg class="sheet-stream editor-stream" data-hand={hand} width={transposed ? height : length} height={transposed ? length : height}
                 viewBox={transposed ? `0 0 ${height} ${length}` : `0 0 ${length} ${height}`}
-                role="img" aria-label={`${hand === 'both' ? '' : `${hand} hand, `}measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
+                role="img" aria-label={`${editor.find(hand)?.node.name ?? hand}, measures ${stream.measures[0].number} to ${stream.measures.at(-1)!.number}`}>
                 <g transform={transposed ? SWAP : undefined}>
                 <line class="octave-zero" style:stroke={octaveLineColor(0)} x1="0" x2={streamWidth(stream)}
                   y1={flip(ORIGIN / 2, height)} y2={flip(ORIGIN / 2, height)} stroke-width={ORIGIN} />

@@ -38,9 +38,9 @@ test('live notes write onto stacked lines from the cursor, across the barline, a
     cell === null ? '.' : cell === 'hold' ? '-' : ((cell.midi - 21) % 12).toString(16)).join(''));
   assert.deepEqual(lines(0), ['110-', '..b-']);
   assert.deepEqual(lines(1), ['-...', '-...']);
-  assert.deepEqual(editor.cursor, { measure: 1, hand: 'right', line: 0, cell: 1 });
+  assert.deepEqual(editor.cursor, { measure: 1, stream: 'right', line: 0, cell: 1 });
   // The third cell (measure 2, cell 0) is not confirmed: the preview draws it half opaque.
-  assert.deepEqual([...pending].sort(), [cellKey({ measure: 1, hand: 'right', line: 0, cell: 0 }), cellKey({ measure: 1, hand: 'right', line: 1, cell: 0 })]);
+  assert.deepEqual([...pending].sort(), [cellKey({ measure: 1, stream: 'right', line: 0, cell: 0 }), cellKey({ measure: 1, stream: 'right', line: 1, cell: 0 })]);
   const song = toSong(editor.project, 'x', pending);
   assert.deepEqual(song.measures[1].notes.map((n) => [n.tied, n.pending]), [[true, 0], [true, 0]]);
   assert.ok(song.measures[0].notes.every((n) => n.pending === undefined));

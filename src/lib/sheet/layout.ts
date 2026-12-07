@@ -1,4 +1,4 @@
-import { cellsOf, formatF, onGrid, type Articulation, type SongMark, type SongMeasure } from './types.ts';
+import { cellsOf, formatF, onGrid, streamOf, type Articulation, type SongMark, type SongMeasure } from './types.ts';
 import { sectionLabel, type DisplayItem } from './repeats.ts';
 
 /** A0 is the lowest key; octaves start at A, matching the piano grid. */
@@ -114,13 +114,13 @@ export function columnAt(measure: MeasureLayout, offset: number): number {
  * stream's columns: a column added for one hand's grace note or rolled chord is a skip in the other hand.
  * Vertical placement happens per stream, in `stackStream`.
  */
-export function layoutMeasure(source: SongMeasure, index = 0, hand?: 'left' | 'right', pickup = index === 0, rolledColumn = true): MeasureLayout {
+export function layoutMeasure(source: SongMeasure, index = 0, hand?: string, pickup = index === 0, rolledColumn = true): MeasureLayout {
   const measure = onGrid(source);
   const timeFrames = Math.max(1, Math.round(cellsOf(measure)));
   const missing = Math.max(0, Math.round(measure.resolution - cellsOf(measure)));
   const usable = measure.notes.filter((note) => note.midi >= A0 && note.at < timeFrames && (note.grace || note.len > 0));
   const frameOf = (at: number) => Math.max(0, Math.min(timeFrames - 1, Math.floor(at + 1e-9)));
-  const handOf = (note: SongMeasure['notes'][number]) => note.hand ?? 'right';
+  const handOf = (note: SongMeasure['notes'][number]) => streamOf(note);
 
   // Extra columns before a frame: one per grace note (per hand, the longest run) and one for a rolled chord.
   const pad = Array.from({ length: timeFrames }, () => 0);
@@ -402,8 +402,9 @@ export function layoutStreams(measures: MeasureLayout[], width: number): StreamL
   return groups.map(stream);
 }
 
-export type Hand = 'both' | 'right' | 'left';
-/** One line of the sheet: a single stream, or a mega stream of the left hand above the right hand. */
+/** 'both' (every note in one stream), a hand, or an editor stream's id. */
+export type Hand = 'both' | 'right' | 'left' | (string & {});
+/** One line of the sheet: a single stream, or a mega stream of several (the left hand above the right hand). */
 export type SystemLayout = { hands: { hand: Hand; stream: StreamLayout }[] };
 
 /**
@@ -414,7 +415,7 @@ export type SystemLayout = { hands: { hand: Hand; stream: StreamLayout }[] };
 const NAVIGATION = /^\s*(d\.\s*c\.|d\.\s*s\.|da capo|dal segno|fine\b|to coda|al coda|coda\b)/i;
 
 /** Lays out one display item (a measure, or one hand of it, or a § measure). */
-function layoutItem(item: DisplayItem, hand?: 'left' | 'right', transposed = false): MeasureLayout {
+function layoutItem(item: DisplayItem, hand?: string, transposed = false): MeasureLayout {
   if (item.kind === 'section') {
     return { number: '§', index: item.index, plays: item.plays, section: sectionLabel(item.id), resolution: 1, frames: 1, unit: 1,
       columnOf: [0, 1], deleted: [], notes: [], reach: [-1], marks: [] };
@@ -452,23 +453,25 @@ function layoutItem(item: DisplayItem, hand?: 'left' | 'right', transposed = fal
  * hands wrap at the same measures (`width` is the stream's length, Infinity to never fold).
  * `transposed` (the stream runs down the page) gives rolled chords no column of their own.
  */
-export function layoutItems(items: DisplayItem[], width: number, separate: boolean, transposed = false): SystemLayout[] {
-  if (!separate) {
+export function layoutItems(items: DisplayItem[], width: number, separate: boolean | string[], transposed = false): SystemLayout[] {
+  if (separate === false || (Array.isArray(separate) && !separate.length)) {
     return layoutStreams(items.map((item) => layoutItem(item, undefined, transposed)), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
   }
-  const right = items.map((item) => layoutItem(item, 'right', transposed));
-  const left = items.map((item) => layoutItem(item, 'left', transposed));
+  // Separate hands: the left above the right; or the given streams, top to bottom. They share
+  // columns, so the first stream's wrapping holds for all.
+  const ids = separate === true ? ['left', 'right'] : separate;
+  const each = ids.map((id) => items.map((item) => layoutItem(item, id, transposed)));
   let index = 0;
-  return layoutStreams(right, width).map((rightStream) => {
-    const count = rightStream.measures.length;
-    const leftStream = stream(left.slice(index, index + count));
+  return layoutStreams(each[0], width).map((first) => {
+    const count = first.measures.length;
+    const hands = ids.map((id, k) => ({ hand: id, stream: k === 0 ? first : stream(each[k].slice(index, index + count)) }));
     index += count;
-    return { hands: [{ hand: 'left', stream: leftStream }, { hand: 'right', stream: rightStream }] };
+    return { hands };
   });
 }
 
 /** Lays out a song's measures as written (no repeats), as systems; see layoutItems. */
-export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean, transposed = false): SystemLayout[] {
+export function layoutSystems(measures: SongMeasure[], width: number, separate: boolean | string[], transposed = false): SystemLayout[] {
   return layoutItems(measures.map((measure, index): DisplayItem => ({ kind: 'measure', measure, source: index, index, plays: [index],
     pickup: index === 0, traditional: false, opens: [], closes: [] })), width, separate, transposed);
 }

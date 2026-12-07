@@ -1,10 +1,15 @@
-import { DEFAULT_F, lcm, noteResolution, type Hand, type Song, type SongMeasure, type SongNote } from '../sheet/types.ts';
+import { DEFAULT_F, defaultStreams, flattenStreams, lcm, noteResolution, streamOf, type Song, type SongMeasure, type SongNote, type StreamEntry, type StreamFolder, type StreamNode } from '../sheet/types.ts';
+
+export type { StreamEntry, StreamFolder, StreamNode };
+/** A stream's id (unique in its project; the hands are 'right' and 'left'). */
+export type StreamId = string;
 
 /**
  * The editor's model of a project: measures of cells, written like nha.code notation.
  *
- * Each measure has one stream per hand (the left hand only in a dual-stream project), and
- * each stream is a stack of lines (levels), lowest first. A line is split into cells of its
+ * The project's streams (by default the left and right hands) are organized in folders, from a
+ * root folder; their order is the order they are shown in, top to bottom. Each measure has
+ * every stream, and each stream is a stack of lines (levels), lowest first. A line is split into cells of its
  * own resolution (the measure's unless the line sets one), so a triplet line and a
  * quintuplet line stay 3 and 5 cells. A cell holds the start of a note, a hold (`-`, the
  * note before it on the same line continues), or nothing.
@@ -15,18 +20,18 @@ import { DEFAULT_F, lcm, noteResolution, type Hand, type Song, type SongMeasure,
 
 export type Cell = { midi: number; art?: SongNote['art'] } | 'hold' | null;
 /** Names one cell of the project, for marking cells (see writeLive). */
-export const cellKey = (cursor: Cursor) => `${cursor.measure}:${cursor.hand}:${cursor.line}:${cursor.cell}`;
+export const cellKey = (cursor: Cursor) => `${cursor.measure}:${cursor.stream}:${cursor.line}:${cursor.cell}`;
 export type Line = { resolution?: number; cells: Cell[] };
 export type Stream = { lines: Line[] };
 export type EditorMeasure = {
   resolution: number;
   f?: number;
-  streams: Record<Hand, Stream>;
+  streams: Record<StreamId, Stream>;
   /** Parts of an imported measure the editor keeps but does not edit (markings, pedals, grace notes…). */
   extra?: Partial<Omit<SongMeasure, 'number' | 'resolution' | 'f' | 'notes' | 'levels'>> & { graces?: SongNote[] };
 };
-export type Project = { title: string; dual: boolean; measures: EditorMeasure[] };
-export type Cursor = { measure: number; hand: Hand; line: number; cell: number };
+export type Project = { title: string; streams: StreamFolder; measures: EditorMeasure[] };
+export type Cursor = { measure: number; stream: StreamId; line: number; cell: number };
 
 export const DEFAULT_RESOLUTION = 4;
 export const DEFAULT_OCTAVE = 4;
@@ -40,11 +45,14 @@ const MAX_WIDTH_MEASURES = 16;
 
 const emptyLine = (cells: number, resolution?: number): Line => ({ ...(resolution ? { resolution } : {}), cells: Array(cells).fill(null) });
 const emptyStream = (cells: number): Stream => ({ lines: [emptyLine(cells)] });
-export const emptyMeasure = (resolution = DEFAULT_RESOLUTION, f?: number): EditorMeasure =>
-  ({ resolution, ...(f !== undefined ? { f } : {}), streams: { right: emptyStream(resolution), left: emptyStream(resolution) } });
+export const emptyMeasure = (resolution = DEFAULT_RESOLUTION, f?: number, ids: StreamId[] = ['left', 'right']): EditorMeasure =>
+  ({ resolution, ...(f !== undefined ? { f } : {}), streams: Object.fromEntries(ids.map((id) => [id, emptyStream(resolution)])) });
 
-/** A new project: one measure at the default resolution and speed. */
-export const newProject = (title = 'untitled'): Project => ({ title, dual: false, measures: [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F)] });
+/** A new project: the left and right hands in the root folder, one measure at the default resolution and speed. */
+export const newProject = (title = 'untitled'): Project => ({ title, streams: defaultStreams(), measures: [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F)] });
+
+/** Every stream id of a tree, top to bottom. */
+export const streamIds = (tree: StreamFolder) => flattenStreams(tree).map(({ stream }) => stream.id);
 
 export const lineResolution = (measure: EditorMeasure, line: Line) => line.resolution ?? measure.resolution;
 export const pitchOf = (octave: number, digit: number) => A0 + 12 * octave + digit;
@@ -82,7 +90,7 @@ function place(items: Segment[], resolution: number): Cell[] {
 
 export class Editor {
   project: Project;
-  cursor: Cursor = { measure: 0, hand: 'right', line: 0, cell: 0 };
+  cursor: Cursor = { measure: 0, stream: 'right', line: 0, cell: 0 };
   octave = DEFAULT_OCTAVE;
   /** `o` was pressed: the next digit sets the octave. */
   pendingOctave = false;
@@ -95,15 +103,39 @@ export class Editor {
   /** A short note about the last command (why it did nothing, what it changed). */
   message = '';
 
+  /** The stream or folder the stream menu acts on; undefined means the cursor's stream. */
+  target: string | undefined;
+
   constructor(project: Project = newProject()) {
     this.project = project;
+    this.open(project);
+  }
+
+  /** Opens a project: the cursor at its start, on the right hand if shown, else the last shown stream. */
+  open(project: Project) {
+    this.project = project;
+    this.target = undefined;
+    this.fillStreams();
+    const ids = this.visibleStreams();
+    const stream = ids.includes('right') ? 'right' : ids.at(-1) ?? streamIds(project.streams)[0];
+    this.cursor = { measure: 0, stream, line: 0, cell: 0 };
+  }
+
+  /** A new measure with every stream of the project. */
+  private newMeasure(resolution: number) { return emptyMeasure(resolution, undefined, streamIds(this.project.streams)); }
+
+  /** Every measure gets every stream of the tree (an empty one where it has none). */
+  private fillStreams() {
+    for (const id of streamIds(this.project.streams)) {
+      for (const measure of this.project.measures) measure.streams[id] ??= emptyStream(measure.resolution);
+    }
   }
 
   // ── Reading ──────────────────────────────────────────────────────────────
 
   measure(index = this.cursor.measure) { return this.project.measures[index]; }
-  stream(index = this.cursor.measure, hand = this.cursor.hand) { return this.measure(index).streams[hand]; }
-  line(cursor = this.cursor) { return this.stream(cursor.measure, cursor.hand).lines[cursor.line]; }
+  stream(index = this.cursor.measure, stream = this.cursor.stream) { return this.measure(index).streams[stream]; }
+  line(cursor = this.cursor) { return this.stream(cursor.measure, cursor.stream).lines[cursor.line]; }
   resolutionOf(cursor = this.cursor) { return lineResolution(this.measure(cursor.measure), this.line(cursor)); }
   cellValue(cursor = this.cursor): Cell { return this.line(cursor).cells[cursor.cell] ?? null; }
   /** Where the cursor's cell starts and ends, as fractions of the measure. */
@@ -116,9 +148,9 @@ export class Editor {
    * The pitch sounding on a line at a moment (fraction of the measure): the note starting in
    * the cell there, or the note a hold continues, back across barlines on the same line.
    */
-  pitchAt(measure: number, hand: Hand, line: number, at: number): number | undefined {
+  pitchAt(measure: number, stream: StreamId, line: number, at: number): number | undefined {
     let m = measure;
-    let target = this.stream(m, hand).lines[line];
+    let target = this.stream(m, stream).lines[line];
     if (!target) return undefined;
     let r = lineResolution(this.measure(m), target);
     let c = Math.min(r - 1, Math.floor(at * r + EPSILON));
@@ -130,7 +162,7 @@ export class Editor {
       // A hold at the start of a measure continues the same line of the measure before.
       m--;
       if (m < 0) return undefined;
-      target = this.stream(m, hand).lines[line];
+      target = this.stream(m, stream).lines[line];
       if (!target) return undefined;
       r = lineResolution(this.measure(m), target);
       c = r - 1;
@@ -140,7 +172,7 @@ export class Editor {
 
   /** The highest pitch on lines below `line`, and the lowest above it, sounding in [from, to). */
   bounds(cursor = this.cursor, [from, to] = this.span(cursor)) {
-    const lines = this.stream(cursor.measure, cursor.hand).lines;
+    const lines = this.stream(cursor.measure, cursor.stream).lines;
     let lower: number | undefined;
     let upper: number | undefined;
     lines.forEach((other, j) => {
@@ -149,7 +181,7 @@ export class Editor {
       const first = Math.floor(from * r + EPSILON);
       const end = Math.max(first + 1, Math.ceil(to * r - EPSILON));
       for (let c = first; c < end; c++) {
-        const pitch = this.pitchAt(cursor.measure, cursor.hand, j, c / r);
+        const pitch = this.pitchAt(cursor.measure, cursor.stream, j, c / r);
         if (pitch === undefined) continue;
         if (j < cursor.line) lower = Math.max(lower ?? -Infinity, pitch);
         else upper = Math.min(upper ?? Infinity, pitch);
@@ -260,10 +292,10 @@ export class Editor {
     this.pendingInsert = false;
     const at = { ...this.cursor };
     const [moment] = this.span(at);
-    if (this.cellValue(at) !== null && !this.shiftUp(at.measure, at.hand, moment, at.line)) {
+    if (this.cellValue(at) !== null && !this.shiftUp(at.measure, at.stream, moment, at.line)) {
       // No room to insert here (a line above is taken further on): write on top instead.
-      at.line = this.slotAt(at.measure, at.hand, moment);
-      this.ensureLine(at.measure, at.hand, at.line);
+      at.line = this.slotAt(at.measure, at.stream, moment);
+      this.ensureLine(at.measure, at.stream, at.line);
       at.cell = Math.min(this.resolutionOf(at) - 1, Math.floor(moment * this.resolutionOf(at) + EPSILON));
       this.cursor = { ...at };
     }
@@ -273,7 +305,7 @@ export class Editor {
     this.message = cut ? 'shortened: no room further on'
       : pitch === midi ? '' : `octave ${octaveOfMidi(pitch)} keeps the lines in pitch order`;
     // Like typing text, the cursor stays just after the new note: the note above it, or the slot on top.
-    const list = this.positions(at.measure, at.hand, moment);
+    const list = this.positions(at.measure, at.stream, moment);
     this.placeAt(at.measure, moment, list.find((line) => line > at.line) ?? list.at(-1)!);
     return pitch;
   }
@@ -295,12 +327,12 @@ export class Editor {
    * at or above it (so a note there is inserted below that line), or on top.
    */
   relocate(pitch: number) {
-    const { measure, hand } = this.cursor;
+    const { measure, stream } = this.cursor;
     const [at] = this.span();
-    const lines = this.stream(measure, hand).lines;
-    let line = this.slotAt(measure, hand, at);
+    const lines = this.stream(measure, stream).lines;
+    let line = this.slotAt(measure, stream, at);
     for (let j = 0; j < lines.length; j++) {
-      const sounding = this.pitchAt(measure, hand, j, at);
+      const sounding = this.pitchAt(measure, stream, j, at);
       if (sounding !== undefined && sounding >= pitch) { line = j; break; }
     }
     if (line === this.cursor.line) return;
@@ -333,31 +365,31 @@ export class Editor {
     this.pendingOctave = false;
     this.pendingWidth = null;
     this.pendingInsert = false;
-    const { measure, hand, line } = this.cursor;
+    const { measure, stream, line } = this.cursor;
     const [at] = this.span();
-    const starts = this.startsAt(measure, hand, at);
+    const starts = this.startsAt(measure, stream, at);
     const below = starts.filter((start) => start.line < line);
     this.message = '';
     if (below.length) {
       const target = below.reduce((a, b) => (b.line > a.line ? b : a));
-      const touched = this.clearFrom({ measure, hand, line: target.line, cell: target.cell });
-      const moved = this.compact(measure, hand, at, target.line, touched);
+      const touched = this.clearFrom({ measure, stream, line: target.line, cell: target.cell });
+      const moved = this.compact(measure, stream, at, target.line, touched);
       let next = moved.get(line) ?? line;
-      const lines = this.stream(measure, hand).lines;
+      const lines = this.stream(measure, stream).lines;
       // On an empty slot above the chord: stay just above what is left.
-      if (!moved.has(line)) next = Math.min(next, this.slotAt(measure, hand, at));
+      if (!moved.has(line)) next = Math.min(next, this.slotAt(measure, stream, at));
       const r = lineResolution(this.measure(measure), lines[next]);
-      this.moveTo({ measure, hand, line: next, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
-      for (const m of touched) if (m !== measure) this.prune(m, hand);
+      this.moveTo({ measure, stream, line: next, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+      for (const m of touched) if (m !== measure) this.prune(m, stream);
       return;
     }
     const previous = this.previousFrame();
     if (!previous) { this.message = 'nothing to delete'; return; }
-    const before = this.startsAt(previous.measure, hand, previous.at);
+    const before = this.startsAt(previous.measure, stream, previous.at);
     if (before.length) {
       const top = before.reduce((a, b) => (b.line > a.line ? b : a));
-      const touched = this.clearFrom({ measure: previous.measure, hand, line: top.line, cell: top.cell });
-      for (const m of touched) if (m !== this.cursor.measure) this.prune(m, hand);
+      const touched = this.clearFrom({ measure: previous.measure, stream, line: top.line, cell: top.cell });
+      for (const m of touched) if (m !== this.cursor.measure) this.prune(m, stream);
     }
     // From an empty frame the cursor steps back; on a note it stays with that note.
     if (!starts.length) this.placeCursor(previous.measure, previous.at);
@@ -372,22 +404,22 @@ export class Editor {
     this.pendingOctave = false;
     this.pendingWidth = null;
     this.pendingInsert = false;
-    const { measure, hand, line } = this.cursor;
+    const { measure, stream, line } = this.cursor;
     const [at] = this.span();
-    const start = this.startsAt(measure, hand, at).find((item) => item.line === line);
+    const start = this.startsAt(measure, stream, at).find((item) => item.line === line);
     if (!start) { this.message = 'l lengthens the note under the cursor'; return; }
-    const last = this.chain(measure, hand, line, start.cell).at(-1)!;
+    const last = this.chain(measure, stream, line, start.cell).at(-1)!;
     let m = last.measure;
     let c = last.cell + 1;
-    if (c >= this.stream(m, hand).lines[line].cells.length) {
+    if (c >= this.stream(m, stream).lines[line].cells.length) {
       m++;
       c = 0;
-      while (m >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
-      this.ensureLine(m, hand, line);
+      while (m >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
+      this.ensureLine(m, stream, line);
     }
-    const target = this.stream(m, hand).lines[line];
+    const target = this.stream(m, stream).lines[line];
     const r = lineResolution(this.measure(m), target);
-    if (target.cells[c] !== null && !this.shiftUp(m, hand, c / r, line)) { this.message = 'no room to lengthen'; return; }
+    if (target.cells[c] !== null && !this.shiftUp(m, stream, c / r, line)) { this.message = 'no room to lengthen'; return; }
     target.cells[c] = 'hold';
     this.message = '';
   }
@@ -397,20 +429,20 @@ export class Editor {
     this.pendingOctave = false;
     this.pendingWidth = null;
     this.pendingInsert = false;
-    const { measure, hand, line, cell } = this.cursor;
+    const { measure, stream, line, cell } = this.cursor;
     if (!this.selected()) { this.message = 'h shortens the note under the cursor'; return; }
-    const cells = this.chain(measure, hand, line, cell);
+    const cells = this.chain(measure, stream, line, cell);
     if (cells.length < 2) { this.message = 'shortest: one timeframe'; return; }
     const last = cells.at(-1)!;
-    this.stream(last.measure, hand).lines[line].cells[last.cell] = null;
-    if (last.measure !== measure) this.prune(last.measure, hand);
+    this.stream(last.measure, stream).lines[line].cells[last.cell] = null;
+    if (last.measure !== measure) this.prune(last.measure, stream);
     this.message = '';
   }
 
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
   clear() {
     const touched = this.clearFrom(this.cursor);
-    for (const m of touched) if (m !== this.cursor.measure) this.prune(m, this.cursor.hand);
+    for (const m of touched) if (m !== this.cursor.measure) this.prune(m, this.cursor.stream);
   }
 
   /** `o`: the next digit sets the octave for new notes (o 5 4 = octave 5, then write 4). */
@@ -433,9 +465,9 @@ export class Editor {
   private moveNoteOctave(by: number) {
     const note = this.selected()!;
     const pitch = note.midi + 12 * by;
-    const { measure, hand, line, cell } = this.cursor;
-    const fits = pitch >= A0 && pitch <= MAX_MIDI && this.chain(measure, hand, line, cell).every((spot) => {
-      const { lower, upper } = this.bounds({ measure: spot.measure, hand, line, cell: spot.cell });
+    const { measure, stream, line, cell } = this.cursor;
+    const fits = pitch >= A0 && pitch <= MAX_MIDI && this.chain(measure, stream, line, cell).every((spot) => {
+      const { lower, upper } = this.bounds({ measure: spot.measure, stream, line, cell: spot.cell });
       return (lower === undefined || pitch > lower) && (upper === undefined || pitch < upper);
     });
     if (!fits) { this.message = by > 0 ? 'no room to raise: the lines keep pitch order' : 'no room to lower: the lines keep pitch order'; return; }
@@ -478,9 +510,9 @@ export class Editor {
   }
 
   /** Lines of a stream with a note (not a dash) starting exactly at `at`. */
-  startsAt(measure: number, hand: Hand, at: number) {
+  startsAt(measure: number, stream: StreamId, at: number) {
     const out: { line: number; cell: number }[] = [];
-    this.stream(measure, hand).lines.forEach((line, j) => {
+    this.stream(measure, stream).lines.forEach((line, j) => {
       const r = lineResolution(this.measure(measure), line);
       const c = Math.round(at * r);
       if (Math.abs(c / r - at) > EPSILON) return;
@@ -492,18 +524,18 @@ export class Editor {
 
   /** The frame before the cursor's: one cell of its line back, across the barline. */
   private previousFrame() {
-    const { measure, hand, line, cell } = this.cursor;
+    const { measure, stream, line, cell } = this.cursor;
     if (cell > 0) return { measure, at: (cell - 1) / this.resolutionOf() };
     if (measure === 0) return undefined;
-    const lines = this.stream(measure - 1, hand).lines;
+    const lines = this.stream(measure - 1, stream).lines;
     const r = lineResolution(this.measure(measure - 1), lines[Math.min(line, lines.length - 1)]);
     return { measure: measure - 1, at: (r - 1) / r };
   }
 
   /** The line above every line sounding (note or dash) at a moment. */
-  private slotAt(measure: number, hand: Hand, at: number) {
+  private slotAt(measure: number, stream: StreamId, at: number) {
     let slot = 0;
-    this.stream(measure, hand).lines.forEach((line, j) => {
+    this.stream(measure, stream).lines.forEach((line, j) => {
       const r = lineResolution(this.measure(measure), line);
       if (line.cells[Math.min(r - 1, Math.floor(at * r + EPSILON))] !== null) slot = j + 1;
     });
@@ -511,14 +543,14 @@ export class Editor {
   }
 
   /** The cells a note covers: its start and the dashes after it, across barlines. */
-  private chain(measure: number, hand: Hand, line: number, cell: number) {
+  private chain(measure: number, stream: StreamId, line: number, cell: number) {
     const out = [{ measure, cell }];
     let m = measure;
     let c = cell + 1;
     for (let guard = 0; guard < 100000; guard++) {
-      const cells = this.stream(m, hand).lines[line].cells;
+      const cells = this.stream(m, stream).lines[line].cells;
       if (c >= cells.length) {
-        if (this.project.measures[m + 1]?.streams[hand].lines[line]?.cells[0] !== 'hold') break;
+        if (this.project.measures[m + 1]?.streams[stream].lines[line]?.cells[0] !== 'hold') break;
         m++;
         c = 0;
         continue;
@@ -534,22 +566,22 @@ export class Editor {
    * above move down a line each, where the line below is free for their whole length (and cut
    * the same way). Returns old line → new line for the notes that moved.
    */
-  private compact(measure: number, hand: Hand, at: number, from: number, touched: Set<number>) {
+  private compact(measure: number, stream: StreamId, at: number, from: number, touched: Set<number>) {
     const moved = new Map<number, number>();
-    const lines = this.stream(measure, hand).lines;
+    const lines = this.stream(measure, stream).lines;
     for (let j = from + 1; j < lines.length; j++) {
-      const start = this.startsAt(measure, hand, at).find((item) => item.line === j);
+      const start = this.startsAt(measure, stream, at).find((item) => item.line === j);
       if (!start) continue;
-      const cells = this.chain(measure, hand, j, start.cell);
+      const cells = this.chain(measure, stream, j, start.cell);
       const free = cells.every(({ measure: m, cell }) => {
-        const [lower, upper] = [this.stream(m, hand).lines[j - 1], this.stream(m, hand).lines[j]];
+        const [lower, upper] = [this.stream(m, stream).lines[j - 1], this.stream(m, stream).lines[j]];
         return lower && lineResolution(this.measure(m), lower) === lineResolution(this.measure(m), upper) && lower.cells[cell] === null;
       });
       if (!free) continue;
       for (const { measure: m, cell } of cells) {
-        const stream = this.stream(m, hand).lines;
-        stream[j - 1].cells[cell] = stream[j].cells[cell];
-        stream[j].cells[cell] = null;
+        const rows = this.stream(m, stream).lines;
+        rows[j - 1].cells[cell] = rows[j].cells[cell];
+        rows[j].cells[cell] = null;
         touched.add(m);
       }
       moved.set(j, j - 1);
@@ -558,14 +590,14 @@ export class Editor {
   }
 
   /** Where the note sounding on a line at a cell starts (back over its dashes, across barlines). */
-  private headOf(measure: number, hand: Hand, line: number, cell: number) {
+  private headOf(measure: number, stream: StreamId, line: number, cell: number) {
     let m = measure;
     let c = cell;
     for (let guard = 0; guard < 100000; guard++) {
-      const cells = this.stream(m, hand).lines[line].cells;
+      const cells = this.stream(m, stream).lines[line].cells;
       if (cells[c] !== 'hold') return { measure: m, cell: c };
       if (c > 0) { c--; continue; }
-      const before = this.project.measures[m - 1]?.streams[hand].lines[line];
+      const before = this.project.measures[m - 1]?.streams[stream].lines[line];
       if (!before || before.cells.at(-1) === null || before.cells.at(-1) === undefined) return { measure: m, cell: c };
       m--;
       c = before.cells.length - 1;
@@ -577,11 +609,11 @@ export class Editor {
    * Makes room on `from` at a moment: every note sounding there on that line or above moves up a
    * line (its whole length), top first. Returns false (and changes nothing) when one cannot.
    */
-  private shiftUp(measure: number, hand: Hand, at: number, from: number) {
-    const lines = this.stream(measure, hand).lines;
+  private shiftUp(measure: number, stream: StreamId, at: number, from: number) {
+    const lines = this.stream(measure, stream).lines;
     const log: { measure: number; line: number; cell: number; value: Cell }[] = [];
     const set = (m: number, line: number, cell: number, value: Cell) => {
-      const cells = this.stream(m, hand).lines[line].cells;
+      const cells = this.stream(m, stream).lines[line].cells;
       log.push({ measure: m, line, cell, value: cells[cell] });
       cells[cell] = value;
     };
@@ -590,31 +622,31 @@ export class Editor {
       const r = lineResolution(this.measure(measure), lines[j]);
       const c = Math.min(r - 1, Math.floor(at * r + EPSILON));
       if (lines[j].cells[c] === null) continue;
-      const head = this.headOf(measure, hand, j, c);
-      const cells = this.chain(head.measure, hand, j, head.cell);
+      const head = this.headOf(measure, stream, j, c);
+      const cells = this.chain(head.measure, stream, j, head.cell);
       for (const { measure: m } of cells) {
-        const stream = this.stream(m, hand).lines;
-        if (stream.length <= j + 1) { added.push(m); this.ensureLine(m, hand, j + 1); }
+        const rows = this.stream(m, stream).lines;
+        if (rows.length <= j + 1) { added.push(m); this.ensureLine(m, stream, j + 1); }
       }
       const free = cells.every(({ measure: m, cell }) => {
-        const [lower, upper] = [this.stream(m, hand).lines[j], this.stream(m, hand).lines[j + 1]];
+        const [lower, upper] = [this.stream(m, stream).lines[j], this.stream(m, stream).lines[j + 1]];
         return lineResolution(this.measure(m), lower) === lineResolution(this.measure(m), upper) && upper.cells[cell] === null;
       });
       if (!free) {
-        for (const entry of log.reverse()) this.stream(entry.measure, hand).lines[entry.line].cells[entry.cell] = entry.value;
-        for (const m of added) this.prune(m, hand);
+        for (const entry of log.reverse()) this.stream(entry.measure, stream).lines[entry.line].cells[entry.cell] = entry.value;
+        for (const m of added) this.prune(m, stream);
         return false;
       }
       for (const { measure: m, cell } of cells) {
-        set(m, j + 1, cell, this.stream(m, hand).lines[j].cells[cell]);
+        set(m, j + 1, cell, this.stream(m, stream).lines[j].cells[cell]);
         set(m, j, cell, null);
       }
     }
     return true;
   }
 
-  private ensureLine(measure: number, hand: Hand, line: number) {
-    const lines = this.stream(measure, hand).lines;
+  private ensureLine(measure: number, stream: StreamId, line: number) {
+    const lines = this.stream(measure, stream).lines;
     while (lines.length <= line) lines.push(emptyLine(this.measure(measure).resolution));
   }
 
@@ -624,9 +656,9 @@ export class Editor {
    */
   placeCursor(measure: number, at: number) {
     while (measure >= this.project.measures.length) {
-      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+      this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
-    this.placeAt(measure, at, this.slotAt(measure, this.cursor.hand, at));
+    this.placeAt(measure, at, this.slotAt(measure, this.cursor.stream, at));
   }
 
   /**
@@ -635,15 +667,15 @@ export class Editor {
    */
   private clearFrom(cursor: Cursor) {
     const touched = new Set<number>([cursor.measure]);
-    const { hand, line } = cursor;
+    const { stream, line } = cursor;
     let m = cursor.measure;
     let c = cursor.cell;
-    let cells = this.stream(m, hand).lines[line].cells;
+    let cells = this.stream(m, stream).lines[line].cells;
     if (cells[c] === null) return touched;
     cells[c++] = null;
     for (let guard = 0; guard < 100000; guard++) {
       if (c >= cells.length) {
-        const next = this.project.measures[m + 1]?.streams[hand].lines[line];
+        const next = this.project.measures[m + 1]?.streams[stream].lines[line];
         if (!next || next.cells[0] !== 'hold') break;
         m++;
         c = 0;
@@ -661,7 +693,7 @@ export class Editor {
    * (making measures and lines as needed). Stops early at a cell that is taken; returns true then.
    */
   private extend(start: Cursor, width: number) {
-    const { hand, line } = start;
+    const { stream, line } = start;
     let m = start.measure;
     let c = start.cell + 1;
     let offset = 0;
@@ -673,15 +705,15 @@ export class Editor {
         offset += 1;
         c = 0;
         if (offset >= end - EPSILON) return false;
-        if (m >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(m - 1).resolution));
-        this.ensureLine(m, hand, line);
-        r = lineResolution(this.measure(m), this.stream(m, hand).lines[line]);
+        if (m >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(m - 1).resolution));
+        this.ensureLine(m, stream, line);
+        r = lineResolution(this.measure(m), this.stream(m, stream).lines[line]);
         continue;
       }
       if (offset + c / r >= end - EPSILON) return false;
-      const cells = this.stream(m, hand).lines[line].cells;
+      const cells = this.stream(m, stream).lines[line].cells;
       // Taken further on: that note (and what sounds above it) moves up a line.
-      if (cells[c] !== null && !this.shiftUp(m, hand, c / r, line)) return true;
+      if (cells[c] !== null && !this.shiftUp(m, stream, c / r, line)) return true;
       cells[c++] = 'hold';
     }
     return false;
@@ -694,39 +726,38 @@ export class Editor {
   // note, then on into the next or previous frame. Dashes only show length: they are skipped.
 
   /** Where the cursor can stop in a frame, bottom to top: each note starting there, then the slot on top. */
-  positions(measure: number, hand: Hand, at: number) {
-    const slot = this.slotAt(measure, hand, at);
-    return [...this.startsAt(measure, hand, at).map((start) => start.line).filter((line) => line < slot).sort((a, b) => a - b), slot];
+  positions(measure: number, stream: StreamId, at: number) {
+    const slot = this.slotAt(measure, stream, at);
+    return [...this.startsAt(measure, stream, at).map((start) => start.line).filter((line) => line < slot).sort((a, b) => a - b), slot];
   }
 
   /** The cursor's place among its frame's positions (on a dash: the next position up). */
   private positionIndex() {
     const [at] = this.span();
-    const list = this.positions(this.cursor.measure, this.cursor.hand, at);
+    const list = this.positions(this.cursor.measure, this.cursor.stream, at);
     const index = list.findIndex((line) => line >= this.cursor.line);
     return { list, index: index < 0 ? list.length - 1 : index };
   }
 
   /** Puts the cursor on a line at a moment (the slot on top may be a new line). */
-  private placeAt(measure: number, at: number, line: number) {
+  private placeAt(measure: number, at: number, line: number, stream = this.cursor.stream) {
     while (measure >= this.project.measures.length) {
-      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+      this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
-    const hand = this.cursor.hand;
-    const lines = this.stream(measure, hand).lines;
+    const lines = this.stream(measure, stream).lines;
     if (line >= lines.length) {
       const own = lines.at(-1)?.resolution;
       while (lines.length <= line) lines.push(emptyLine(own ?? this.measure(measure).resolution, own));
     }
     const r = lineResolution(this.measure(measure), lines[line]);
-    this.moveTo({ measure, hand, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    this.moveTo({ measure, stream, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
   }
 
   /** The frame after the cursor's: past the last measure, a new measure. */
   private nextFrame() {
     const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / this.resolutionOf());
     while (target.measure >= this.project.measures.length) {
-      this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+      this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
     return target;
   }
@@ -736,12 +767,18 @@ export class Editor {
     const { index } = this.positionIndex();
     const target = by > 0 ? this.nextFrame() : this.previousFrame();
     if (!target) return false;
-    const list = this.positions(target.measure, this.cursor.hand, target.at);
+    const list = this.positions(target.measure, this.cursor.stream, target.at);
     this.placeAt(target.measure, target.at, list[Math.min(index, list.length - 1)]);
     return true;
   }
 
-  /** Up / down (in pitch): the next higher or lower note of the frame, then on into the next or previous frame. */
+  /**
+   * Up / down (in pitch): the next higher or lower note of the frame; past the last one, the
+   * next or previous shown stream (in display order) at the same moment; past the last stream,
+   * on into the next or previous frame. Entering a stream going higher lands on its lowest
+   * note, going lower on its top. The screen follows: streams show top to bottom, lowest
+   * pitch on top by default, and inverted both flip, so a step always goes to the neighbour.
+   */
   nodeStep(by: 1 | -1) {
     const { list, index } = this.positionIndex();
     const [at] = this.span();
@@ -749,10 +786,18 @@ export class Editor {
       this.placeAt(this.cursor.measure, at, list[index + by]);
       return true;
     }
+    const order = this.visibleStreams();
+    const neighbour = order[order.indexOf(this.cursor.stream) + by];
+    if (neighbour !== undefined) {
+      const positions = this.positions(this.cursor.measure, neighbour, at);
+      this.placeAt(this.cursor.measure, at, by > 0 ? positions[0] : positions.at(-1)!, neighbour);
+      return true;
+    }
     const target = by > 0 ? this.nextFrame() : this.previousFrame();
     if (!target) return false;
-    const next = this.positions(target.measure, this.cursor.hand, target.at);
-    this.placeAt(target.measure, target.at, by > 0 ? next[0] : next.at(-1)!);
+    const stream = by > 0 ? order[0] : order.at(-1)!;
+    const next = this.positions(target.measure, stream, target.at);
+    this.placeAt(target.measure, target.at, by > 0 ? next[0] : next.at(-1)!, stream);
     return true;
   }
 
@@ -764,49 +809,210 @@ export class Editor {
     this.moveTo({ ...this.cursor, measure, line: target, cell: 0 });
   }
 
-  /** Switch between the right and left hand's streams of a dual-stream project. */
-  switchStream() {
-    if (!this.project.dual) { this.message = 'one stream: t adds the left hand'; return; }
-    const hand: Hand = this.cursor.hand === 'right' ? 'left' : 'right';
-    const lines = this.stream(this.cursor.measure, hand).lines;
+  // ── Streams and folders ──────────────────────────────────────────────────
+  //
+  // The stream menu acts on its target: the cursor's stream, or a stream or folder picked from
+  // the list (picking a stream also moves the cursor there, to edit it).
+
+  /** The shown streams, top to bottom. */
+  visibleStreams() { return flattenStreams(this.project.streams).filter((entry) => entry.visible).map((entry) => entry.stream.id); }
+
+  /** A node of the tree and the folder it is in (none for the root). */
+  find(id: string): { node: StreamNode; parent?: StreamFolder } | undefined {
+    const walk = (folder: StreamFolder): { node: StreamNode; parent?: StreamFolder } | undefined => {
+      for (const child of folder.children) {
+        if (child.id === id) return { node: child, parent: folder };
+        if (child.kind === 'folder') { const found = walk(child); if (found) return found; }
+      }
+      return undefined;
+    };
+    return id === this.project.streams.id ? { node: this.project.streams } : walk(this.project.streams);
+  }
+
+  /** The node the stream menu acts on. */
+  targetNode(): StreamNode {
+    return (this.target !== undefined ? this.find(this.target)?.node : undefined) ?? this.find(this.cursor.stream)!.node;
+  }
+
+  /** Every node with its depth, in display order (for the stream list). */
+  nodes() {
+    const out: { node: StreamNode; depth: number }[] = [];
+    const walk = (node: StreamNode, depth: number) => {
+      out.push({ node, depth });
+      if (node.kind === 'folder') for (const child of node.children) walk(child, depth + 1);
+    };
+    walk(this.project.streams, 0);
+    return out;
+  }
+
+  /** Picks a stream (the cursor goes there, at the same moment) or a folder for the menu to act on. */
+  pick(id: string) {
+    const found = this.find(id);
+    if (!found) return;
+    if (found.node.kind === 'folder') { this.target = id; this.message = `folder ${found.node.name}`; return; }
+    this.target = undefined;
+    if (!this.visibleStreams().includes(id)) { found.node.hidden = false; this.showAncestors(id); }
+    this.selectStream(id);
+  }
+
+  /** The cursor goes to a stream, at the same moment, on its line nearest the cursor's. */
+  selectStream(id: StreamId) {
+    const lines = this.stream(this.cursor.measure, id).lines;
     const line = Math.min(this.cursor.line, lines.length - 1);
     const [at] = this.span();
     const r = lineResolution(this.measure(), lines[line]);
-    this.moveTo({ measure: this.cursor.measure, hand, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
-    this.message = `${hand} hand`;
+    this.moveTo({ measure: this.cursor.measure, stream: id, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    this.message = `stream ${this.find(id)?.node.name ?? id}`;
   }
 
-  /** Add or remove the left hand's stream (only when it is empty). */
-  toggleDual() {
-    if (!this.project.dual) {
-      this.project.dual = true;
-      this.message = 'two streams: s switches';
-      return;
-    }
-    const used = this.project.measures.some((measure) => measure.streams.left.lines.some((line) => line.cells.some((cell) => cell !== null)));
-    if (used) { this.message = 'the left hand has notes: clear them first'; return; }
-    this.project.dual = false;
-    if (this.cursor.hand === 'left') this.moveTo({ ...this.cursor, hand: 'right', line: 0, cell: 0 });
-    this.message = 'one stream';
+  private showAncestors(id: string) {
+    for (let found = this.find(id); found?.parent; found = this.find(found.parent.id)) found.parent.hidden = false;
+  }
+
+  rename(name: string, id = this.targetNode().id) {
+    const node = this.find(id)?.node;
+    const clean = name.trim();
+    if (!node || !clean) return;
+    node.name = clean;
+    this.message = `renamed ${clean}`;
+  }
+
+  /** Moves a node up (-1) or down (+1) among the nodes of its folder (display order). */
+  moveNode(by: 1 | -1, id = this.targetNode().id) {
+    const found = this.find(id);
+    if (!found?.parent) { this.message = 'the root folder stays on top'; return; }
+    const siblings = found.parent.children;
+    const index = siblings.indexOf(found.node);
+    const to = index + by;
+    if (to < 0 || to >= siblings.length) { this.message = by < 0 ? 'already first in its folder' : 'already last in its folder'; return; }
+    [siblings[index], siblings[to]] = [siblings[to], siblings[index]];
+    this.message = `moved ${found.node.name} ${by < 0 ? 'up' : 'down'}`;
+  }
+
+  /** En-folder: puts a node in a new folder, in its place. */
+  enfolder(id = this.targetNode().id) {
+    const found = this.find(id);
+    if (!found?.parent) { this.message = 'the root folder has no parent'; return; }
+    const folder: StreamFolder = { kind: 'folder', id: this.newId('folder'), name: this.newName('folder'), children: [found.node] };
+    found.parent.children.splice(found.parent.children.indexOf(found.node), 1, folder);
+    this.message = `${found.node.name} is in ${folder.name}`;
+  }
+
+  /** De-folder: takes a node out of its folder, just after it in the folder above. */
+  defolder(id = this.targetNode().id) {
+    const found = this.find(id);
+    const outer = found?.parent ? this.find(found.parent.id)?.parent : undefined;
+    if (!found?.parent || !outer) { this.message = 'already in the root folder'; return; }
+    found.parent.children.splice(found.parent.children.indexOf(found.node), 1);
+    outer.children.splice(outer.children.indexOf(found.parent) + 1, 0, found.node);
+    this.message = `${found.node.name} is in ${outer.name}`;
+  }
+
+  /** Adds a folder: into the target folder, or just after the target stream. */
+  addFolder() {
+    const folder: StreamFolder = { kind: 'folder', id: this.newId('folder'), name: this.newName('folder'), children: [] };
+    this.insertNode(folder);
+    this.target = folder.id;
+    this.message = `added ${folder.name}`;
+  }
+
+  /** Adds a stream (into the target folder, or just after the target stream); the cursor goes there. */
+  addStream() {
+    const stream: StreamEntry = { kind: 'stream', id: this.newId('stream'), name: this.newName('stream') };
+    this.insertNode(stream);
+    this.fillStreams();
+    this.target = undefined;
+    this.showAncestors(stream.id);
+    this.selectStream(stream.id);
+    this.message = `added ${stream.name}`;
+  }
+
+  private insertNode(node: StreamNode) {
+    const target = this.targetNode();
+    if (target.kind === 'folder') { target.children.push(node); return; }
+    const parent = this.find(target.id)!.parent!;
+    parent.children.splice(parent.children.indexOf(target) + 1, 0, node);
+  }
+
+  /** The folders a node can move into (not itself or a folder inside it). */
+  parentsFor(id = this.targetNode().id) {
+    const node = this.find(id)?.node;
+    const inside = new Set<string>();
+    const mark = (n: StreamNode) => { inside.add(n.id); if (n.kind === 'folder') n.children.forEach(mark); };
+    if (node) mark(node);
+    return this.nodes().filter(({ node: n }) => n.kind === 'folder' && !inside.has(n.id)) as { node: StreamFolder; depth: number }[];
+  }
+
+  /** Relocate: moves a node to the end of another folder. */
+  relocateNode(folderId: string, id = this.targetNode().id) {
+    const found = this.find(id);
+    const folder = this.parentsFor(id).find(({ node }) => node.id === folderId)?.node;
+    if (!found?.parent || !folder) { this.message = 'cannot move there'; return; }
+    found.parent.children.splice(found.parent.children.indexOf(found.node), 1);
+    folder.children.push(found.node);
+    this.message = `${found.node.name} is in ${folder.name}`;
+  }
+
+  /** Hides or shows a node (a folder hides everything in it). One stream always stays shown. */
+  toggleHidden(id = this.targetNode().id) {
+    const node = this.find(id)?.node;
+    if (!node) return;
+    node.hidden = !node.hidden;
+    const shown = this.visibleStreams();
+    if (!shown.length) { node.hidden = false; this.message = 'one stream stays shown'; return; }
+    if (!shown.includes(this.cursor.stream)) this.selectStream(shown[0]);
+    this.message = `${node.hidden ? 'hid' : 'showed'} ${node.name}`;
+  }
+
+  /** Mutes or unmutes a node in playback (a folder: everything in it). */
+  toggleMuted(id = this.targetNode().id) {
+    const node = this.find(id)?.node;
+    if (!node) return;
+    node.muted = !node.muted;
+    this.message = `${node.muted ? 'muted' : 'unmuted'} ${node.name}`;
+  }
+
+  /** A node's playback volume, a fraction of the instrument's output (a folder scales everything in it). */
+  setVolume(volume: number, id = this.targetNode().id) {
+    const node = this.find(id)?.node;
+    if (!node) return;
+    const v = Math.max(0, Math.min(1, volume));
+    if (v === 1) delete node.volume; else node.volume = v;
+    this.message = `${node.name} volume ${Math.round(v * 100)}%`;
+  }
+
+  private newId(kind: string) {
+    let n = 1;
+    while (this.find(`${kind}-${n}`)) n++;
+    return `${kind}-${n}`;
+  }
+
+  private newName(kind: string) {
+    const names = new Set(this.nodes().map(({ node }) => node.name));
+    let n = 1;
+    while (names.has(`${kind} ${n}`)) n++;
+    return `${kind} ${n}`;
   }
 
   /** Moves the cursor and removes lines it left behind that hold nothing. */
   moveTo(cursor: Cursor) {
     const before = this.cursor;
     this.cursor = cursor;
-    this.prune(before.measure, before.hand);
-    if (before.measure !== cursor.measure || before.hand !== cursor.hand) this.prune(cursor.measure, cursor.hand);
+    // The stream menu follows the cursor to another stream.
+    if (before.stream !== cursor.stream) this.target = undefined;
+    this.prune(before.measure, before.stream);
+    if (before.measure !== cursor.measure || before.stream !== cursor.stream) this.prune(cursor.measure, cursor.stream);
   }
 
-  prune(measure: number, hand: Hand) {
-    const lines = this.project.measures[measure]?.streams[hand].lines;
+  prune(measure: number, stream: StreamId) {
+    const lines = this.project.measures[measure]?.streams[stream].lines;
     if (!lines) return;
     // A dash at the start of a measure continues the same line number of the measure before:
     // an empty line below such a line keeps the numbering, so it stays.
-    const next = this.project.measures[measure + 1]?.streams[hand].lines;
+    const next = this.project.measures[measure + 1]?.streams[stream].lines;
     const linked = (k: number) => lines[k]?.cells[0] === 'hold' || next?.[k]?.cells[0] === 'hold';
     for (let j = lines.length - 1; j >= 0 && lines.length > 1; j--) {
-      const here = this.cursor.measure === measure && this.cursor.hand === hand;
+      const here = this.cursor.measure === measure && this.cursor.stream === stream;
       if (here && j === this.cursor.line) continue;
       if (lines[j].cells.some((cell) => cell !== null)) continue;
       if (lines.some((_, k) => k > j && linked(k))) continue;
@@ -867,7 +1073,7 @@ export class Editor {
 
   addMeasure() {
     const at = this.cursor.measure + 1;
-    this.project.measures.splice(at, 0, emptyMeasure(this.measure().resolution));
+    this.project.measures.splice(at, 0, this.newMeasure(this.measure().resolution));
     this.moveTo({ ...this.cursor, measure: at, line: 0, cell: 0 });
     this.message = `added measure ${at + 1}`;
   }
@@ -898,7 +1104,7 @@ export class Editor {
     const last = this.project.measures.length - 1;
     const resolutionAt = (m: number) => {
       const source = this.project.measures[Math.min(m, last)];
-      const own = m <= last ? source.streams[this.cursor.hand].lines[line] : undefined;
+      const own = m <= last ? source.streams[this.cursor.stream].lines[line] : undefined;
       return own ? lineResolution(source, own) : (m === this.cursor.measure ? this.resolutionOf() : source.resolution);
     };
     let r = resolutionAt(measure);
@@ -929,10 +1135,10 @@ export class Editor {
     }
     if (this.pendingInsert && this.selected()) {
       // After i: make room at the cursor, a line for each note starting in its frame, like typing.
-      const { measure, hand, line } = this.cursor;
+      const { measure, stream, line } = this.cursor;
       const [at] = this.span();
       const starting = notes.filter((note) => note.start === 0).length;
-      for (let k = 0; k < starting; k++) if (!this.shiftUp(measure, hand, at, line)) break;
+      for (let k = 0; k < starting; k++) if (!this.shiftUp(measure, stream, at, line)) break;
     }
     this.pendingInsert = false;
     this.writeLive(notes, pending);
@@ -961,17 +1167,17 @@ export class Editor {
       const line = base.line + levels.get(note)!;
       for (let k = note.start; k < note.end; k++) {
         const spot = track[k];
-        while (spot.measure >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+        while (spot.measure >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
         const measure = this.measure(spot.measure);
-        const lines = measure.streams[base.hand].lines;
+        const lines = measure.streams[base.stream].lines;
         while (lines.length <= line) lines.push(emptyLine(spot.resolution, spot.resolution === measure.resolution ? undefined : spot.resolution));
-        const cursor = { measure: spot.measure, hand: base.hand, line, cell: spot.cell };
+        const cursor = { measure: spot.measure, stream: base.stream, line, cell: spot.cell };
         lines[line].cells[spot.cell] = k === note.start ? { midi: this.fit(note.midi, cursor) } : 'hold';
         if (pending && k - note.start >= (note.confirmed ?? note.end - note.start)) pending.add(cellKey(cursor));
       }
     }
     const after = track[length];
-    while (after.measure >= this.project.measures.length) this.project.measures.push(emptyMeasure(this.measure(this.project.measures.length - 1).resolution));
+    while (after.measure >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
     this.placeCursor(after.measure, after.cell / after.resolution);
     this.message = '';
   }
@@ -987,31 +1193,36 @@ export class Editor {
 
 // ── Song format ───────────────────────────────────────────────────────────
 
+const HANDS = new Set(['right', 'left']);
+
 /**
  * The project as a song (version 2): what the sheet shows, playback plays and export saves.
- * With `pending` (cells from writeLive), each note gets `pending`: its first cell not yet confirmed.
+ * Every stream's notes are in it (hidden ones too); a note of the left hand has `hand: 'left'`,
+ * of another stream than a hand `stream`, and the song keeps the tree in `streams`. With
+ * `pending` (cells from writeLive), each note gets `pending`: its first cell not yet confirmed.
  */
 export function toSong(project: Project, id = 'editor', pending?: Set<string>): Song {
   const editor = new Editor(project);
+  const ids = streamIds(project.streams);
   const measures = project.measures.map((measure, m): SongMeasure => {
     const notes: SongNote[] = [];
-    const levels: Partial<Record<Hand, number[]>> = {};
-    const hands: Hand[] = project.dual ? ['right', 'left'] : ['right'];
-    for (const hand of hands) {
-      const lines = measure.streams[hand].lines;
-      if (lines.some((line) => line.resolution !== undefined)) levels[hand] = lines.map((line) => line.resolution ?? 0);
+    const levels: Record<string, number[]> = {};
+    for (const stream of ids) {
+      const lines = measure.streams[stream]?.lines ?? [];
+      if (lines.some((line) => line.resolution !== undefined)) levels[stream] = lines.map((line) => line.resolution ?? 0);
+      const owner = stream === 'left' ? { hand: 'left' as const } : HANDS.has(stream) ? {} : { stream };
       lines.forEach((line, level) => {
         line.cells.forEach((cell, i) => {
           if (cell === null || (cell === 'hold' && i > 0)) return;
           let len = 1;
           while (line.cells[i + len] === 'hold') len++;
           const head = cell === 'hold'
-            ? m > 0 ? editor.pitchAt(m - 1, hand, level, 1 - EPSILON) : undefined
+            ? m > 0 ? editor.pitchAt(m - 1, stream, level, 1 - EPSILON) : undefined
             : cell.midi;
           if (head === undefined) return;
           let unconfirmed = -1;
-          if (pending) for (let k = 0; k < len && unconfirmed < 0; k++) if (pending.has(cellKey({ measure: m, hand, line: level, cell: i + k }))) unconfirmed = k;
-          notes.push({ at: i, len, midi: head, ...(unconfirmed >= 0 ? { pending: unconfirmed } : {}), ...(cell === 'hold' ? { tied: true } : {}), ...(hand === 'left' ? { hand: 'left' as const } : {}),
+          if (pending) for (let k = 0; k < len && unconfirmed < 0; k++) if (pending.has(cellKey({ measure: m, stream, line: level, cell: i + k }))) unconfirmed = k;
+          notes.push({ at: i, len, midi: head, ...(unconfirmed >= 0 ? { pending: unconfirmed } : {}), ...(cell === 'hold' ? { tied: true } : {}), ...owner,
             ...(level ? { level } : {}), ...(cell !== 'hold' && cell.art ? { art: cell.art } : {}) });
         });
       });
@@ -1026,23 +1237,31 @@ export function toSong(project: Project, id = 'editor', pending?: Set<string>): 
     out.notes = [...graces, ...notes].sort((a, b) => when(a) - when(b) || a.midi - b.midi);
     return out;
   });
-  return { version: 2, id, title: project.title, composer: '', measures };
+  return { version: 2, id, title: project.title, composer: '', measures, streams: structuredClone(project.streams) };
 }
 
 /**
- * A song as a project. Notes keep their `level` (line) when they have one; otherwise each
- * hand's notes are stacked into lines by pitch, keeping the octave invariant.
+ * A song as a project. Its streams are the song's tree, or the two hands; a stream a note names
+ * that the tree lacks is added to the root folder. Notes keep their `level` (line) when they
+ * have one; otherwise each stream's notes are stacked into lines by pitch, keeping the octave
+ * invariant.
  */
 export function fromSong(song: Song): Project {
-  const dual = song.measures.some((measure) => measure.notes.some((note) => note.hand === 'left' && !note.grace));
+  const tree: StreamFolder = song.streams?.kind === 'folder' ? structuredClone(song.streams) : defaultStreams();
+  const known = new Set(streamIds(tree));
+  for (const measure of song.measures) for (const note of measure.notes) {
+    const id = streamOf(note);
+    if (!known.has(id)) { known.add(id); tree.children.push({ kind: 'stream', id, name: id }); }
+  }
+  const ids = streamIds(tree);
   const measures = song.measures.map((source): EditorMeasure => {
-    const measure = emptyMeasure(source.resolution, source.f);
+    const measure = emptyMeasure(source.resolution, source.f, ids);
     const { number: _n, resolution: _r, f: _f, notes: _notes, levels: _levels, ...rest } = source;
     const graces = source.notes.filter((note) => note.grace);
     if (Object.keys(rest).length || graces.length) measure.extra = { ...rest, ...(graces.length ? { graces } : {}) };
-    for (const hand of ['right', 'left'] as Hand[]) {
-      const notes = source.notes.filter((note) => !note.grace && (note.hand ?? 'right') === hand);
-      const resolutions = source.levels?.[hand] ?? [];
+    for (const stream of ids) {
+      const notes = source.notes.filter((note) => !note.grace && streamOf(note) === stream);
+      const resolutions = source.levels?.[stream] ?? [];
       const placed: { level: number; start: number; end: number; note: SongNote }[] = [];
       for (const note of [...notes].sort((a, b) => a.midi - b.midi)) {
         const r = noteResolution(source, note);
@@ -1056,7 +1275,7 @@ export function fromSong(song: Song): Project {
         placed.push({ level, start, end, note });
       }
       const count = Math.max(1, resolutions.length, ...placed.map((item) => item.level + 1));
-      measure.streams[hand].lines = Array.from({ length: count }, (_, level) => {
+      measure.streams[stream].lines = Array.from({ length: count }, (_, level) => {
         const own = resolutions[level] || undefined;
         const r = own ?? source.resolution;
         const items = placed.filter((item) => item.level === level).sort((a, b) => a.start - b.start)
@@ -1066,7 +1285,7 @@ export function fromSong(song: Song): Project {
     }
     return measure;
   });
-  return { title: song.title, dual, measures: measures.length ? measures : [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F)] };
+  return { title: song.title, streams: tree, measures: measures.length ? measures : [emptyMeasure(DEFAULT_RESOLUTION, DEFAULT_F, ids)] };
 }
 
 /** Reads an exported project (or any song file) back, or throws with a reason. */
