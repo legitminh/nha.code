@@ -241,26 +241,49 @@ export type StackedStream = {
  * covers. Octave lines sit right below the first thing of their octave in a column, so
  * they step between columns. Skips are the lowest thing in their column.
  */
+/**
+ * What a stream stacks: its notes in stream columns, lowest pitch first. A note held across a
+ * barline is one item with its continuations (tied segments that start where it ends, same
+ * pitch and line), so its holds stay on its row in the next measure.
+ */
+function stackItems(stream: StreamLayout) {
+  const starts: number[] = [];
+  const items: { notes: SheetNote[]; from: number; to: number }[] = [];
+  /** Items ending at the current barline, by pitch and line. */
+  let open = new Map<string, (typeof items)[number]>();
+  const key = (note: SheetNote) => `${note.midi}:${note.level ?? ''}`;
+  let offset = 0;
+  for (const measure of stream.measures) {
+    starts.push(offset);
+    const end = offset + measure.frames;
+    const next = new Map<string, (typeof items)[number]>();
+    for (const note of measure.notes) {
+      const from = offset + note.frame;
+      const head = note.tied && !note.skip ? open.get(key(note)) : undefined;
+      let item = head && head.to === from ? head : undefined;
+      if (item) { item.notes.push(note); item.to = from + note.frames; }
+      else { item = { notes: [note], from, to: from + note.frames }; items.push(item); }
+      if (item.to === end && !note.skip && !note.cursor) next.set(key(note), item);
+    }
+    open = next;
+    offset = end;
+  }
+  items.sort((a, b) => a.notes[0].midi - b.notes[0].midi || a.from - b.from);
+  return { starts, items };
+}
+
 export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = false, persistent = false): StackedStream {
   if (persistent) return stackPersistent(stream, sizes, simplify);
   const { row, mod, gap } = sizes;
   const top = Array.from({ length: stream.frames }, () => gap);
   const count = Array.from({ length: stream.frames }, () => 0);
   const lineY: number[][] = [];
-  const starts: number[] = [];
-  const items: { note: SheetNote; from: number }[] = [];
-  let offset = 0;
-  for (const measure of stream.measures) {
-    starts.push(offset);
-    for (const note of measure.notes) items.push({ note, from: offset + note.frame });
-    offset += measure.frames;
-  }
-  items.sort((a, b) => a.note.midi - b.note.midi || a.from - b.from);
+  const { starts, items } = stackItems(stream);
   const tops = new Map<SheetNote, number>();
   const heights = new Map<SheetNote, number>();
   const occupied = Array.from({ length: stream.frames }, () => new Set<number>());
-  for (const { note, from } of items) {
-    const to = from + note.frames;
+  for (const { notes, from, to } of items) {
+    const note = notes[0];
     for (let c = from; c < to; c++) occupied[c].add(note.octave);
     let level = 0;
     for (let c = from; c < to; c++) {
@@ -272,9 +295,8 @@ export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = 
       level = Math.max(level, top[c]);
     }
     // A skip has no digit: only its cross, right past the origin line.
-    const height = slotHeight(note, sizes);
-    tops.set(note, level);
-    heights.set(note, height);
+    const height = Math.max(...notes.map((each) => slotHeight(each, sizes)));
+    for (const each of notes) { tops.set(each, level); heights.set(each, height); }
     for (let c = from; c < to; c++) top[c] = level + height;
   }
   return finish(stream, starts, lineY, occupied, tops, heights, Math.max(gap, ...top), simplify);
@@ -291,28 +313,19 @@ const slotHeight = (note: SheetNote, { row, mod }: StackSizes) => (note.skip ? m
  */
 function stackPersistent(stream: StreamLayout, sizes: StackSizes, simplify: boolean): StackedStream {
   const { gap } = sizes;
-  const starts: number[] = [];
-  const items: { note: SheetNote; from: number }[] = [];
-  let offset = 0;
-  for (const measure of stream.measures) {
-    starts.push(offset);
-    for (const note of measure.notes) items.push({ note, from: offset + note.frame });
-    offset += measure.frames;
-  }
-  items.sort((a, b) => a.note.midi - b.note.midi || a.from - b.from);
-  const highest = Math.max(0, ...items.map((item) => item.note.octave));
+  const { starts, items } = stackItems(stream);
+  const highest = Math.max(0, ...items.map((item) => item.notes[0].octave));
   // Stack each octave's notes from the bottom of its own band.
   const local = Array.from({ length: highest + 1 }, () => Array.from({ length: stream.frames }, () => 0));
   const within = new Map<SheetNote, number>();
   const heights = new Map<SheetNote, number>();
-  for (const { note, from } of items) {
-    const band = local[note.octave];
+  for (const { notes, from, to } of items) {
+    const band = local[notes[0].octave];
     let level = 0;
-    for (let c = from; c < from + note.frames; c++) level = Math.max(level, band[c]);
-    const height = slotHeight(note, sizes);
-    within.set(note, level);
-    heights.set(note, height);
-    for (let c = from; c < from + note.frames; c++) band[c] = level + height;
+    for (let c = from; c < to; c++) level = Math.max(level, band[c]);
+    const height = Math.max(...notes.map((each) => slotHeight(each, sizes)));
+    for (const each of notes) { within.set(each, level); heights.set(each, height); }
+    for (let c = from; c < to; c++) band[c] = level + height;
   }
   // Bands from the origin out, each octave's line just before its band.
   const bandStart: number[] = [];
@@ -328,7 +341,7 @@ function stackPersistent(stream: StreamLayout, sizes: StackSizes, simplify: bool
   }
   const tops = new Map([...within].map(([note, level]) => [note, bandStart[note.octave] + level]));
   // Simplify treats a band as empty only when the whole stream has nothing in that octave.
-  const used = new Set(items.map((item) => item.note.octave));
+  const used = new Set(items.map((item) => item.notes[0].octave));
   const occupied = Array.from({ length: stream.frames }, () => used);
   return finish(stream, starts, lineY, occupied, tops, heights, y, simplify);
 }

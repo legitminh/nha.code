@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { digitOf, layoutMeasure, layoutStreams, octaveOf, stackStream, stream } from '../src/lib/sheet/layout.ts';
-import type { SongNote } from '../src/lib/sheet/types.ts';
+import { digitOf, layoutMeasure, layoutStreams, layoutSystems, octaveOf, stackStream, stream } from '../src/lib/sheet/layout.ts';
+import type { SongMeasure, SongNote } from '../src/lib/sheet/types.ts';
 
 /** Stacks one measure as a stream with digit row 10, modifier room 5 and line gap 1. */
 function stacked(notes: SongNote[], duration = 4) {
@@ -343,4 +343,23 @@ test('transposed parallel text runs along the stream and stacks into columns lik
   assert.deepEqual(marks.texts.map((text) => [text.frame, text.row]), [[0, 0]]);
   assert.deepEqual(marks.hairpins.map((pin) => [pin.from, pin.to, pin.row]), [[2, 6, 1]]);
   assert.deepEqual(marks.columns, [2, 2]);
+});
+
+test('a note held across the barline keeps its row: its holds in the next measure line up with its digit', () => {
+  // Measure 1: a 6 for three cells, a 7 above it from cell 2, held into measure 2. Measure 2 has
+  // nothing else, so its own stacking would put the held 7 at the bottom row.
+  const midi = (digit: number) => 21 + 12 * 4 + digit;
+  const measures: SongMeasure[] = [
+    { number: '1', resolution: 4, notes: [{ at: 0, len: 3, midi: midi(6) }, { at: 2, len: 2, midi: midi(7), level: 1 }] },
+    { number: '2', resolution: 4, notes: [{ at: 0, len: 1, midi: midi(7), tied: true, level: 1 }] },
+  ];
+  for (const persistent of [false, true]) {
+    const [system] = layoutSystems(measures, Infinity, false);
+    const stream = system.hands[0].stream;
+    const stacked = stackStream(stream, { row: 20, mod: 6, gap: 4 }, false, persistent);
+    const [head, tied] = stream.measures.map((measure) => measure.notes.find((note) => note.midi === midi(7))!);
+    assert.equal(tied.tied, true);
+    assert.equal(stacked.tops.get(tied), stacked.tops.get(head));
+    assert.ok(stacked.tops.get(head)! > stacked.tops.get(stream.measures[0].notes.find((note) => note.midi === midi(6))!)!);
+  }
 });
