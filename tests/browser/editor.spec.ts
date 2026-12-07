@@ -197,6 +197,25 @@ test('the stream menu adds, renames, hides and mutes streams; Up and Down cross 
   expect(saved).toEqual([['left', false, false], ['right', false, false], ['melody', true, true]]);
 });
 
+test('delete in the stream menu removes a stream; one with notes takes a second press', async ({ page }) => {
+  await page.goto('/');
+  await openEditor(page);
+  await type(page, 's');
+  await page.getByRole('button', { name: /add stream$/ }).click();
+  while (await page.locator('.stream-menu').isVisible()) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
+  await expect(page.locator('.editor-stream')).toHaveCount(3);
+  await type(page, '5');
+  await type(page, 's');
+  await page.locator('.stream-menu').getByRole('button', { name: /delete$/ }).click();
+  await expect(page.getByRole('button', { name: /delete \(press again\)$/ })).toHaveCount(1);
+  await expect(page.locator('.editor-stream')).toHaveCount(3);
+  await page.getByRole('button', { name: /delete \(press again\)$/ }).click();
+  await expect(page.locator('[data-field="target"]')).toHaveText('current: left');
+  while (await page.locator('.stream-menu').isVisible()) { await page.keyboard.press('Escape'); await page.waitForTimeout(100); }
+  await expect(page.locator('.editor-stream')).toHaveCount(2);
+  await expect(page.locator('[data-field="message"]')).toHaveText('deleted stream stream 1');
+});
+
 test('holding keyboard-pane keys plays live from the cursor: unconfirmed cells show half opaque, release writes', async ({ page }) => {
   // A fake clock makes the hold exactly 2.75 cells, however slow the machine is.
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });

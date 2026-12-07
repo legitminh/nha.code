@@ -395,6 +395,9 @@ Everything else:
     a new stream becomes the cursor's.
   - **relocate** moves it into another folder (the list of folders).
   - **hide** / **show** (a folder hides everything in it; one stream always stays shown).
+  - **delete** removes a stream with its notes, or a folder with everything in it. One that
+    holds notes asks first (**delete (press again)**). The root folder and the last shown
+    stream stay; the cursor moves to a shown stream if its own is deleted.
   - The speaker (🔈, 🔇 when muted) mutes it in playback, and the **volume** slider scales its
     playback as a fraction of the instrument's output. A folder's mute and volume apply to
     everything in it (volumes multiply).

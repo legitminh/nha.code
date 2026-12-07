@@ -493,3 +493,35 @@ test('a project round-trips through the song format; holds across the barline be
   assert.deepEqual(stacked.measures[0].streams.right.lines.map((line) => line.cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : cell))),
     [[null, 50], [60, 'hold'], [64, null]]);
 });
+
+test('delete removes a stream or a folder with everything in it; one with notes asks first', () => {
+  const editor = new Editor(newProject());
+  const tree = () => editor.nodes().map(({ node, depth }) => `${'  '.repeat(depth)}${node.name}`);
+  editor.addStream();                       // stream 1, after right; the cursor is there
+  editor.enfolder();                        // folder 1 > stream 1
+  type(editor, '5 .');                      // a note in stream 1; the cursor at cell 1
+  // A stream with notes: the first press only asks.
+  editor.deleteNode();
+  assert.match(editor.message, /has notes: delete again/);
+  assert.equal(editor.confirmDelete, 'stream-1');
+  editor.deleteNode();
+  assert.deepEqual(tree(), ['root', '  left', '  right', '  folder 1']);
+  assert.equal(editor.project.measures[0].streams['stream-1'], undefined);
+  // The cursor goes to a shown stream, at the same moment.
+  assert.deepEqual([editor.cursor.stream, editor.cursor.cell], ['left', 1]);
+  // An empty folder goes at once; a folder takes what is in it.
+  editor.deleteNode('folder-1');
+  assert.deepEqual(tree(), ['root', '  left', '  right']);
+  editor.pick('right');
+  editor.enfolder();
+  editor.addStream();                       // into folder 1, after right
+  editor.deleteNode('folder-1');
+  assert.deepEqual(tree(), ['root', '  left']);
+  assert.deepEqual(Object.keys(editor.project.measures[0].streams), ['left']);
+  // The root and the last shown stream stay.
+  editor.deleteNode('root');
+  assert.equal(editor.message, 'the root folder stays');
+  editor.deleteNode('left');
+  assert.match(editor.message, /one shown stream stays/);
+  assert.deepEqual(tree(), ['root', '  left']);
+});

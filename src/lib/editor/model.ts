@@ -105,6 +105,8 @@ export class Editor {
 
   /** The stream or folder the stream menu acts on; undefined means the cursor's stream. */
   target: string | undefined;
+  /** A stream or folder with notes that `delete` was pressed on once: the next press deletes it. */
+  confirmDelete: string | undefined;
 
   constructor(project: Project = newProject()) {
     this.project = project;
@@ -847,6 +849,7 @@ export class Editor {
 
   /** Picks a stream (the cursor goes there, at the same moment) or a folder for the menu to act on. */
   pick(id: string) {
+    this.confirmDelete = undefined;
     const found = this.find(id);
     if (!found) return;
     if (found.node.kind === 'folder') { this.target = id; this.message = `folder ${found.node.name}`; return; }
@@ -953,6 +956,39 @@ export class Editor {
     this.message = `${found.node.name} is in ${folder.name}`;
   }
 
+  /**
+   * Deletes a stream (with its notes) or a folder (with everything in it). The root folder stays,
+   * and so does one shown stream. One that holds notes asks first: a second press deletes it.
+   * The cursor goes to a shown stream when its own is deleted.
+   */
+  deleteNode(id = this.targetNode().id) {
+    const found = this.find(id);
+    if (!found?.parent) { this.message = 'the root folder stays'; return; }
+    const gone = new Set(flattenStreams({ kind: 'folder', id: '', name: '', children: [found.node] }).map(({ stream }) => stream.id));
+    const left = this.visibleStreams().filter((stream) => !gone.has(stream));
+    if (!left.length) { this.message = 'one shown stream stays: add or show another first'; this.confirmDelete = undefined; return; }
+    const kind = found.node.kind === 'folder' ? 'folder' : 'stream';
+    const used = this.project.measures.some((measure) => [...gone].some((stream) => measure.streams[stream]?.lines.some((line) => line.cells.some((cell) => cell !== null))));
+    if (used && this.confirmDelete !== id) {
+      this.confirmDelete = id;
+      this.message = `${kind} ${found.node.name} has notes: delete again to delete them`;
+      return;
+    }
+    this.confirmDelete = undefined;
+    const [at] = this.span();
+    found.parent.children.splice(found.parent.children.indexOf(found.node), 1);
+    for (const measure of this.project.measures) for (const stream of gone) delete measure.streams[stream];
+    this.target = undefined;
+    if (gone.has(this.cursor.stream)) {
+      const stream = left[0];
+      const lines = this.stream(this.cursor.measure, stream).lines;
+      const line = Math.min(this.cursor.line, lines.length - 1);
+      const r = lineResolution(this.measure(), lines[line]);
+      this.cursor = { measure: this.cursor.measure, stream, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) };
+    }
+    this.message = `deleted ${kind} ${found.node.name}`;
+  }
+
   /** Hides or shows a node (a folder hides everything in it). One stream always stays shown. */
   toggleHidden(id = this.targetNode().id) {
     const node = this.find(id)?.node;
@@ -999,7 +1035,7 @@ export class Editor {
     const before = this.cursor;
     this.cursor = cursor;
     // The stream menu follows the cursor to another stream.
-    if (before.stream !== cursor.stream) this.target = undefined;
+    if (before.stream !== cursor.stream) { this.target = undefined; this.confirmDelete = undefined; }
     this.prune(before.measure, before.stream);
     if (before.measure !== cursor.measure || before.stream !== cursor.stream) this.prune(cursor.measure, cursor.stream);
   }

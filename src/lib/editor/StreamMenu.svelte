@@ -22,6 +22,7 @@
     return {
       node: { id: node.id, name: node.name, kind: node.kind, hidden: !!node.hidden, muted: !!node.muted, volume: node.volume ?? 1 },
       current: editor.find(editor.cursor.stream)?.node.name ?? editor.cursor.stream,
+      confirm: editor.confirmDelete === node.id,
       list: editor.nodes().map(({ node: n, depth }) => ({
         id: `pick:${n.id}`,
         label: `${pad(depth)}${n.kind === 'folder' ? '▾ ' : ''}${n.name}${n.id === editor.cursor.stream ? ' ✓' : ''}${n.hidden ? ' (hidden)' : ''}${n.muted ? ' (muted)' : ''}`,
@@ -56,6 +57,7 @@
       <Button on_close={() => run(() => editor.addStream())}>add stream</Button>
       <SubKeyframe label="relocate" items={info.parents} class="stream-relocate" />
       <Button on_close={() => run(() => editor.toggleHidden())}>{info.node.hidden ? 'show' : 'hide'}</Button>
+      <Button on_close={() => run(() => editor.deleteNode())}>{info.confirm ? 'delete (press again)' : 'delete'}</Button>
       <Button on_close={() => run(() => editor.toggleMuted())}
         ><span aria-hidden="true">{info.node.muted ? '🔇' : '🔈'}</span><span class="visually-hidden">{info.node.muted ? 'unmute' : 'mute'}</span></Button>
       <div class="stream-volume">
