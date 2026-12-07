@@ -150,15 +150,13 @@ test('the keyboard pane writes into the editor in its own octave', async ({ page
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
 });
 
-test('line resolution, measure frequency, two streams, export and reload', async ({ page }) => {
+test('triplets over quarters, measure frequency, two streams, export and reload', async ({ page }) => {
   await page.goto('/');
   await openEditor(page);
   // After 3 the cursor waits on line 1; back to the measure's start on that line.
   await type(page, '0', 'Enter', '1', 'Enter', '2', 'Enter', '3', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
-  // A triplet line over the quarters: rl sets the line's own resolution.
-  await type(page, 'r', 'l');
-  await enterNumber(page, '3');
-  // Triplets last 1/3 (w 3 1): a quarter would not fit the line's grid.
+  // Triplets over the quarters (w 3 1): the measure takes 12 cells; there are no resolution fields.
+  await expect(page.getByRole('textbox', { name: /resolution/ })).toHaveCount(0);
   await type(page, 'w');
   await enterNumber(page, '3');
   await enterNumber(page, '1');
@@ -172,8 +170,9 @@ test('line resolution, measure frequency, two streams, export and reload', async
   await page.keyboard.press('Escape');
   // Keyflow drops a key pressed in the same instant a field closes; people do not type that fast.
   await page.waitForTimeout(150);
+  // f takes a fraction too: 1/4 is 0.25.
   await type(page, 'f');
-  await enterNumber(page, '0.25');
+  await enterNumber(page, '1/4');
   await expect(page.locator('.editor-screen .sheet-mark').first()).toHaveText('f=0.25');
   // Both hands show; the stream menu (s) picks the left hand to edit.
   await expect(page.locator('.editor-stream')).toHaveCount(2);
@@ -189,8 +188,9 @@ test('line resolution, measure frequency, two streams, export and reload', async
   const file = await download;
   const song = JSON.parse(await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8')));
   expect(song.version).toBe(2);
-  expect(song.measures[0]).toMatchObject({ resolution: 4, f: 0.25, levels: { right: [0, 3] } });
-  expect(song.measures[0].notes.filter((note: { level?: number }) => note.level === 1).map((note: { at: number }) => note.at)).toEqual([0, 1, 2]);
+  expect(song.measures[0]).toMatchObject({ resolution: 12, f: 0.25 });
+  expect(song.measures[0].levels).toBeUndefined();
+  expect(song.measures[0].notes.filter((note: { level?: number }) => note.level === 1).map((note: { at: number }) => note.at)).toEqual([0, 4, 8]);
   expect(song.measures[0].notes.some((note: { hand?: string }) => note.hand === 'left')).toBe(true);
   // The project is saved in the browser.
   await page.reload();

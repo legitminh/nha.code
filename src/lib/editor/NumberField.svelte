@@ -1,6 +1,6 @@
 <!--
   The editor's number field: a single-line Keyflow TextBox. Entering it shows the current number
-  selected, so typing replaces it. Enter parses the draft, clamps it to [min, max], snaps it to
+  selected, so typing replaces it. Enter parses the draft (a number, or a fraction like 4/3), clamps it to [min, max], snaps it to
   `step` and passes it to `onchange`, even when it equals the current number (an unparsable or
   empty draft is dropped). ArrowUp and ArrowDown nudge the draft by one step.
 -->
@@ -40,9 +40,16 @@
     await tick();
     root?.querySelector('textarea')?.select();
   }
+  /** A number, or a fraction like 4/3. */
+  function parse(text: string) {
+    const [top, bottom, ...rest] = text.trim().replaceAll(',', '.').split('/');
+    if (rest.length) return NaN;
+    const a = Number(top);
+    return bottom === undefined ? a : a / Number(bottom);
+  }
   function commit(text: string) {
     editing = false;
-    const parsed = Number(text.trim().replace(',', '.'));
+    const parsed = parse(text);
     draft = show(value);
     if (text.trim() === '' || !Number.isFinite(parsed)) return;
     const next = snap(parsed);
@@ -59,7 +66,7 @@
   onkeydown={(event) => {
     if (!editing || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
-    const base = Number(draft.trim());
+    const base = parse(draft);
     draft = show(snap((Number.isFinite(base) ? base : value) + (event.key === 'ArrowUp' ? step : -step)));
   }}>
   <TextBox bind:this={box} bind:value={draft} singleLine {label} {enterTrigger}

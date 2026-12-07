@@ -56,6 +56,7 @@
     return newProject();
   }
   const editor = new Editor(load());
+  editor.tidy();  // each measure on the grid its notes need
   /** Bumped after every command: the view reads the (plain) editor model through it. */
   let version = $state(0);
 
@@ -237,6 +238,7 @@
       if (project.title === 'untitled' || !project.title) project.title = file.name.replace(/\.[^.]+$/, '');
       run(() => {
         editor.open(project);
+        editor.tidy();
         editor.message = `imported ${file.name}`;
       });
     } catch (cause) {
@@ -405,7 +407,7 @@
     const measure = editor.measure();
     return {
       measure: cursor.measure + 1, measures: project.measures.length, line: cursor.line, lines: editor.stream().lines.length,
-      cell: cursor.cell + 1, cells: editor.resolutionOf(), resolution: measure.resolution, f: editor.fAt(),
+      f: editor.fAt(),
       stream: editor.find(cursor.stream)?.node.name ?? cursor.stream, streams: editor.visibleStreams().length,
       octave: editor.octave, pending: editor.pendingOctave, pendingInsert: editor.pendingInsert, num: editor.duration.num, den: editor.duration.den,
       message: editor.message,
@@ -505,17 +507,11 @@
           onchange={(value) => { run(() => editor.jump(value)); void lineBox?.enter(); }} />/{status.measures}</label>
         <label>line <NumberField bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="n"
           onchange={(value) => run(() => editor.jump(status.measure, value))} /></label>
-        <label>measure resolution <NumberField label="measure resolution" value={status.resolution} min={1} max={96} enterTrigger="rm"
-          onchange={(value) => run(() => editor.setMeasureResolution(value))} /></label>
-        <label>line resolution <NumberField label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
-          onchange={(value) => run(() => editor.setLineResolution(value))} /></label>
-        <label>f <NumberField label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
+        <label>f <NumberField label="measures per second" value={status.f} min={0.01} max={20} step={0.01} enterTrigger="f"
           onchange={(value) => run(() => editor.setF(value))} /></label>
       {:else}
         <span data-field="measure">measure {status.measure}/{status.measures}</span>
         <span data-field="line">line {status.line}</span>
-        <span data-field="cell">cell {status.cell}/{status.cells}</span>
-        <span data-field="resolution">resolution {status.resolution}{status.cells !== status.resolution ? ` (line ${status.cells})` : ''}</span>
         <span data-field="f">{formatF(status.f)}</span>
       {/if}
       {#if status.streams > 1}<span data-field="stream">{status.stream}</span>{/if}

@@ -46,6 +46,11 @@ const MAX_RESOLUTION = 96;
 export type Fraction = { num: number; den: number };
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : Math.abs(a));
 const reduce = (num: number, den: number): Fraction => { const g = gcd(num, den) || 1; return { num: num / g, den: den / g }; };
+/** The denominator of a time (a fraction of a measure) given as a number. */
+const denominatorOf = (at: number) => {
+  for (let d = 1; d <= 100000; d++) if (Math.abs(at * d - Math.round(at * d)) < 1e-6) return d;
+  return 1;
+};
 /** The longest width, in measures. */
 const MAX_WIDTH_MEASURES = 16;
 
@@ -94,6 +99,9 @@ function place(items: Segment[], resolution: number): Cell[] {
   return cells;
 }
 
+const TIDIED = ['typeNote', 'replace', 'write', 'writeKey', 'next', 'backspace', 'lengthen', 'clear', 'setDuration', 'shiftWidth',
+  'frameStep', 'nodeStep', 'jump', 'pick', 'selectStream', 'deleteNode', 'addStream', 'addMeasure', 'deleteMeasure', 'writePlayed', 'writeLive', 'placeCursor'] as const;
+
 export class Editor {
   project: Project;
   cursor: Cursor = { measure: 0, stream: 'right', line: 0, cell: 0 };
@@ -117,6 +125,11 @@ export class Editor {
   constructor(project: Project = newProject()) {
     this.project = project;
     this.open(project);
+    // Commands that change notes or move the cursor: each measure's grid follows its notes after them.
+    for (const name of TIDIED) {
+      const command = this[name] as (...args: unknown[]) => unknown;
+      (this as Record<string, unknown>)[name] = (...args: unknown[]) => { const out = command.apply(this, args); this.tidy(); return out; };
+    }
   }
 
   /** Opens a project: the cursor at its start, on the right hand if shown, else the last shown stream. */
@@ -349,15 +362,14 @@ export class Editor {
   }
 
   /**
-   * Enter: the next timeframe (one cell of the cursor's line), whatever the width: a longer note
-   * only adds dashes, and where the next frame is does not depend on it. On an empty frame that
-   * leaves a rest. The cursor goes above the notes still sounding there, skipping their dashes.
+   * Enter: one step on, 1 over the duration's denominator (a quarter at 1/4 or 3/4, a third at
+   * 1/3), whatever notes start in between. On an empty frame that leaves a rest. The cursor goes
+   * above the notes still sounding there, skipping their dashes.
    */
   next() {
     this.pendingOctave = false;
     this.pendingInsert = false;
-    const r = this.resolutionOf();
-    const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / r);
+    const target = this.nextFrame(false);
     this.placeCursor(target.measure, target.at);
     this.message = '';
   }
@@ -404,30 +416,19 @@ export class Editor {
   }
 
   /**
-   * `l` or `-` with the cursor on a note: the note lasts one timeframe longer (one more dash, across
-   * the barline if it ends there). A note already in the way on that line moves up a line.
+   * `-` with the cursor on a note: the note lasts one step longer (1 over the duration's
+   * denominator: a quarter at 1/4), across the barline if it ends there. A note already in the
+   * way on that line moves up a line. The duration for new notes stays.
    */
   lengthen() {
     this.pendingOctave = false;
     this.pendingInsert = false;
-    const { measure, stream, line } = this.cursor;
-    const [at] = this.span();
-    const start = this.startsAt(measure, stream, at).find((item) => item.line === line);
-    if (!start) { this.message = 'l lengthens the note under the cursor'; return; }
-    const last = this.chain(measure, stream, line, start.cell).at(-1)!;
-    let m = last.measure;
-    let c = last.cell + 1;
-    if (c >= this.stream(m, stream).lines[line].cells.length) {
-      m++;
-      c = 0;
-      while (m >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
-      this.ensureLine(m, stream, line);
-    }
-    const target = this.stream(m, stream).lines[line];
-    const r = lineResolution(this.measure(m), target);
-    if (target.cells[c] !== null && !this.shiftUp(m, stream, c / r, line)) { this.message = 'no room to lengthen'; return; }
-    target.cells[c] = 'hold';
-    this.message = '';
+    const current = this.noteDuration();
+    if (!current) { this.message = '- lengthens the note under the cursor'; return; }
+    const den = this.duration.den;
+    const longer = reduce(current.num * den + current.den, current.den * den);
+    if (longer.num / longer.den > MAX_WIDTH_MEASURES) { this.message = `a duration is at most ${MAX_WIDTH_MEASURES} measures`; return; }
+    if (this.resize(longer) && !this.message) this.message = `note ${longer.num}/${longer.den}`;
   }
 
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
@@ -578,14 +579,30 @@ export class Editor {
     return out;
   }
 
-  /** The frame before the cursor's: one cell of its line back, across the barline. */
+  /** Times (fractions of the measure) where a note of a stream starts in a measure. */
+  private starts(measure: number, stream: StreamId) {
+    const out: number[] = [];
+    for (const line of this.stream(measure, stream).lines) {
+      const r = lineResolution(this.measure(measure), line);
+      line.cells.forEach((cell, i) => { if (cell && cell !== 'hold') out.push(i / r); });
+    }
+    return out;
+  }
+
+  /**
+   * The frame before the cursor's: the latest of one step back (a step is 1 over the duration's
+   * denominator: a quarter at 1/4, a third at 1/3) and the last note starting before the cursor,
+   * across the barline.
+   */
   private previousFrame() {
-    const { measure, stream, line, cell } = this.cursor;
-    if (cell > 0) return { measure, at: (cell - 1) / this.resolutionOf() };
+    const { measure, stream } = this.cursor;
+    const [at] = this.span();
+    const den = this.duration.den;
+    const before = (m: number, t: number) =>
+      Math.max(0, (Math.ceil(t * den - EPSILON) - 1) / den, ...this.starts(m, stream).filter((s) => s < t - EPSILON));
+    if (at > EPSILON) return { measure, at: before(measure, at) };
     if (measure === 0) return undefined;
-    const lines = this.stream(measure - 1, stream).lines;
-    const r = lineResolution(this.measure(measure - 1), lines[Math.min(line, lines.length - 1)]);
-    return { measure: measure - 1, at: (r - 1) / r };
+    return { measure: measure - 1, at: before(measure - 1, 1) };
   }
 
   /** The line above every line sounding (note or dash) at a moment. */
@@ -805,13 +822,27 @@ export class Editor {
       const own = lines.at(-1)?.resolution;
       while (lines.length <= line) lines.push(emptyLine(own ?? this.measure(measure).resolution, own));
     }
-    const r = lineResolution(this.measure(measure), lines[line]);
-    this.moveTo({ measure, stream, line, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) });
+    let r = lineResolution(this.measure(measure), lines[line]);
+    if (Math.abs(at * r - Math.round(at * r)) > 1e-6) {
+      // Between cells: the measure takes a grid that has the moment.
+      this.regrid(measure, lcm(this.measure(measure).resolution, denominatorOf(at)));
+      r = lineResolution(this.measure(measure), lines[line]);
+    }
+    this.moveTo({ measure, stream, line, cell: Math.min(r - 1, Math.round(at * r)) });
   }
 
-  /** The frame after the cursor's: past the last measure, a new measure. */
-  private nextFrame() {
-    const target = this.offset(this.cursor.measure, (this.cursor.cell + 1) / this.resolutionOf());
+  /**
+   * The frame after the cursor's: the earliest of one step on (1 over the duration's denominator)
+   * and the next note starting after the cursor (Enter skips that), past the barline, the next measure's start
+   * (past the last measure, a new measure).
+   */
+  private nextFrame(stopAtNotes = true) {
+    const { measure, stream } = this.cursor;
+    const [at] = this.span();
+    const den = this.duration.den;
+    const step = (Math.floor(at * den + EPSILON) + 1) / den;
+    const next = Math.min(step, ...(stopAtNotes ? this.starts(measure, stream).filter((s) => s > at + EPSILON) : []));
+    const target = this.offset(measure, next);
     while (target.measure >= this.project.measures.length) {
       this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
     }
@@ -1113,46 +1144,75 @@ export class Editor {
 
   // ── Configuring ──────────────────────────────────────────────────────────
 
-  /** A measure's resolution: lines that follow it are re-cut, their notes kept at the nearest cell. */
-  setMeasureResolution(resolution: number, index = this.cursor.measure) {
-    const r = Math.max(1, Math.round(resolution));
+  /**
+   * Puts every line of a measure on one grid of `resolution` cells (its notes keep their times;
+   * a time not on the grid goes to the nearest cell). The cursor keeps its moment.
+   */
+  private regrid(index: number, resolution: number) {
     const measure = this.measure(index);
-    const [at] = this.span();
+    const here = this.cursor.measure === index;
+    const at = here ? this.span()[0] : 0;
     for (const stream of Object.values(measure.streams)) {
       for (const line of stream.lines) {
-        if (line.resolution !== undefined) continue;
-        line.cells = place(segments(line, measure.resolution), r);
+        const own = lineResolution(measure, line);
+        if (own !== resolution) line.cells = place(segments(line, own), resolution);
+        delete line.resolution;
       }
     }
-    measure.resolution = r;
-    this.recut(index, at);
-    this.message = `measure ${index + 1}: resolution ${r}`;
+    measure.resolution = resolution;
+    if (here) this.cursor = { ...this.cursor, cell: Math.min(resolution - 1, Math.round(at * resolution)) };
   }
 
-  /** A line's own resolution (independent of the measure's); setting the measure's value makes it follow the measure again. */
-  setLineResolution(resolution: number) {
-    const r = Math.max(1, Math.round(resolution));
-    const measure = this.measure();
-    const line = this.line();
-    const [at] = this.span();
-    line.cells = place(segments(line, lineResolution(measure, line)), r);
-    if (r === measure.resolution) delete line.resolution;
-    else line.resolution = r;
-    this.recut(this.cursor.measure, at);
-    this.message = `line ${this.cursor.line}: resolution ${r}`;
-  }
-
-  private recut(index: number, at: number) {
-    if (this.cursor.measure !== index) return;
-    const r = this.resolutionOf();
-    this.cursor = { ...this.cursor, cell: Math.min(r - 1, Math.floor(at * r + EPSILON)) };
+  /**
+   * The grid each measure needs: the least common multiple of the default 4 and the denominators
+   * of every note's start and end in it (and of the cursor's moment in its measure), so 1/3 and
+   * 1/4 notes in one measure make 12 cells. Every line of the measure takes it. Runs after
+   * each command.
+   */
+  tidy() {
+    this.markChanges();
+    this.project.measures.forEach((measure, index) => {
+      let need = DEFAULT_RESOLUTION;
+      let mixed = false;
+      for (const stream of Object.values(measure.streams)) {
+        for (const line of stream.lines) {
+          const r = lineResolution(measure, line);
+          if (r !== measure.resolution || line.resolution !== undefined) mixed = true;
+          line.cells.forEach((cell, i) => {
+            const previous = i > 0 ? line.cells[i - 1] : null;
+            const edge = (cell !== null && cell !== 'hold') || (cell === 'hold' && previous === null) || (cell === null && previous !== null);
+            if (edge && i > 0) need = lcm(need, r / gcd(i, r));
+          });
+        }
+      }
+      if (this.cursor.measure === index) need = lcm(need, denominatorOf(this.span()[0]));
+      if (mixed || need !== measure.resolution) this.regrid(index, need);
+    });
   }
 
   /** The measure frequency (measures per second) from this measure on. */
   setF(f: number) {
     if (!(f > 0)) return;
-    this.measure().f = f;
-    this.message = `measure ${this.cursor.measure + 1}: f=${f}`;
+    const index = this.cursor.measure;
+    if (index > 0 && Math.abs(this.fAt(index - 1) - f) < EPSILON) {
+      // Already the speed here: no change to mark.
+      delete this.measure().f;
+      this.message = `measure ${index + 1}: f=${f} already, no change`;
+    } else {
+      this.measure().f = f;
+      this.message = `measure ${index + 1}: f=${f}`;
+    }
+    this.markChanges();
+  }
+
+  /** f marks only changes: a measure's f equal to the one already in effect is dropped (the first measure keeps its own). */
+  private markChanges() {
+    let current = this.project.measures[0]?.f ?? DEFAULT_F;
+    for (const measure of this.project.measures.slice(1)) {
+      if (measure.f === undefined) continue;
+      if (Math.abs(measure.f - current) < EPSILON) delete measure.f;
+      else current = measure.f;
+    }
   }
 
   /** The f in effect at a measure: its own, or the last one set before it. */

@@ -291,16 +291,17 @@ line**). Its tools, with its status line, show on the app toolbar while it is th
 (**editor ▸**, W, or click it); the note keys 0–b, typed straight into the sheet, have no buttons.
 The editor takes the keyboard in its own Keyflow input frame while its tools show, so app
 shortcuts wait until you leave it. There is one mode: every tool is always at hand. A new
-project is one measure of resolution 4 at `f=0.5`, with the cursor at its start. The project is
+project is one measure of 4 cells at `f=0.5`, with the cursor at its start. The project is
 saved in the browser.
 
-The measure is the unit: each measure is split into cells of its **resolution** (default 4),
-and speed is **f**, the measure frequency in measures per second (shown like a tempo mark; there
-are no beats per minute). Inside a measure's stream, notes stack on **lines**: a line holds notes
-one after another, and a line above holds higher pitches. A line can set its **own resolution**,
-independent of the measure's, so a triplet line beside a quintuplet line stays 3 and 5 cells
-(not 15): the measure is drawn as wide as its finest line and each line's cells are spaced
-evenly across it.
+The measure is the unit: each measure is split into cells of its **resolution**, and speed is
+**f**, the measure frequency in measures per second (shown like a tempo mark; there are no beats
+per minute). The resolution is not set by hand: each measure takes the grid its notes need, the
+least common multiple of 4 and the denominators of every note's start and end in it (and of the
+cursor's place there), and every line of the measure uses it. Quarter notes keep a measure at 4
+cells; 1/3 and 1/4 notes in the same measure make it 12; when the triplets go, it is 4 again.
+Inside a measure's stream, notes stack on **lines**: a line holds notes one after another, and a
+line above holds higher pitches.
 
 Writing:
 
@@ -319,20 +320,20 @@ there), where new notes go.
 - **i** then a key **inserts** a new note at the selected one, like text: that note and the ones
   above move up a line, and the cursor stays on the note it was on. **Escape** cancels a pending
   **i**.
-- **Enter** moves to the next timeframe (one cell), whatever the duration: a longer note only adds
-  dashes, it does not move the next frame. On an empty frame Enter leaves a rest; past the
+- **Enter** moves one **step** on: 1 over the duration's denominator (a quarter at 1/4 or 3/4, a
+  third at 1/3), whatever notes start in between. On an empty frame Enter leaves a rest; past the
   measure's end it goes into the next measure (a new one past the last). The cursor lands above
   the notes still sounding there.
-- **-** with the cursor on a note makes it one timeframe longer (one more dash, across the
-  barline if it ends there); a note in the way on that line moves up a line. **k** and **j** raise
+- **-** with the cursor on a note makes it one step longer (1/4 → 2/4 at the default duration,
+  across the barline if it ends there; the duration for new notes stays); a note in the way on that line moves up a line. **k** and **j** raise
   and lower it an octave, unless that would break the lines' pitch order.
 - **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
   with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
   (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
   of the previous frame; from an empty frame (or one with only dashes) the cursor also goes back
   into that frame, undoing the Enter.
-- **Left** and **Right** go to the previous and next timeframe (like Up and Down in a text
-  document), keeping the cursor's place in the stack counted from the bottom. **Up** and
+- **Left** and **Right** go to the previous and next frame: one step back or on, or the nearer
+  note start in between, so every note can be reached (like Up and Down in a text document), keeping the cursor's place in the stack counted from the bottom. **Up** and
   **Down** go to the next higher or lower note in the frame; past the last one, on into the
   next shown stream above or below at the same moment (landing on its nearest note), and past
   the last stream into the next or previous frame (like Left and Right in text). They follow the screen: with the default Order (octave 0
@@ -345,13 +346,11 @@ there), where new notes go.
   its numerator (**w 4** Enter **3** Enter is 3/4; up to 16 measures, denominators up to 96). With
   the cursor on a note it sets that note's duration too; either way it becomes the duration of new
   notes. **h** and **l** (shorter, longer) step the denominator up or down by one (1/4 → 1/5 or
-  1/3), of the selected note's duration when on a note (which then becomes the default). Where a
-  duration ends between a line's cells, that line (in the measure where the note ends) takes the
-  least finer resolution that has the end (1/3 on a line of 4 makes it 12), its notes keeping
-  their times. A note runs on across barlines and is never cut short: a note already further
+  1/3), of the selected note's duration when on a note (which then becomes the default). The
+  measures the note covers take the finer grid it needs (up to 96 cells). A note runs on across barlines and is never cut short: a note already further
   along its line moves up a line.
 - The editor's number fields open showing their number selected, so typing replaces it; Enter
-  applies it (even the same number).
+  applies it (even the same number). They take fractions like 4/3 too.
 - The octave for new notes starts at 4. **o** opens its field (**o 5** Enter: octave 5); at the
   end of a frame, **j** and **k** (lower, higher) step it.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
@@ -383,9 +382,9 @@ Everything else:
 - **Escape** leaves the editor (back to the app tools).
 - **g** jumps to a measure (a Keyflow `NumberBox`; Enter applies), then asks for a line of it
   (**n** asks for a line directly).
-- **rm** sets the measure's resolution and **rl** the line's own resolution; existing notes keep
-  their place at the nearest cell. **f** sets the measure's f (later measures keep it). While a
-  width is being typed after **w**, **e** and **f** are its hex digits instead.
+- **f** sets the measure's f (later measures keep it). It takes a fraction too: **4/3** is 1.33
+  (f is rounded to 2 decimal places). An f marks only a change: setting the f already in effect
+  removes that measure's marking, and a later marking that no longer changes anything goes too.
 - **ma** adds a measure after this one, **md** deletes it, **x** removes the note under the cursor (on a dash, cuts its note there).
 - **Streams** are organized in **folders**. A new project has the left and right hands (left
   above right) in a root folder; the cursor starts in the right hand. Each shown stream is drawn
@@ -410,7 +409,7 @@ Everything else:
     playback as a fraction of the instrument's output. A folder's mute and volume apply to
     everything in it (volumes multiply).
 - **e** opens the project menu: new project, import and export JSON. Export saves the
-  project in the song format below, with each note's line and the lines' own resolutions.
+  project in the song format below, with each note's line.
   **import** takes a project or song JSON, or a score as **MIDI** (`.mid`), **MusicXML**
   (`.musicxml`/`.xml`) or compressed MusicXML (`.mxl`); the format comes from the file's content.
   Scores are converted in the browser (`src/lib/import`) exactly as `scripts/song_import.py`
