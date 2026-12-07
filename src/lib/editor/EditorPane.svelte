@@ -112,7 +112,7 @@
   export function liveOn(midi: number) {
     if (disabled) return;
     if (!engine?.active) {
-      // A new session starts at the cursor; cells after it last as their measure's f and the line's resolution say.
+      // A new session starts at the cursor; its cells are steps of the duration (1 over its denominator) at each measure's f.
       const seconds = editor.track(2048).map((spot) => spot.seconds);
       engine = new LiveEngine(cellClock((i) => seconds[Math.min(i, seconds.length - 1)]));
     }
@@ -209,9 +209,9 @@
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
-  /** The duration's numerator field, and the denominator just entered (w asks for it first). */
-  let numBox = $state<{ enter: () => Promise<void> }>();
-  let pendingDen = $state<number | undefined>();
+  /** The duration's denominator field, and the numerator just entered (w asks for it first). */
+  let denBox = $state<{ enter: () => Promise<void> }>();
+  let pendingNum = $state<number | undefined>();
 
   function exportJson() {
     const song = toSong(editor.project, slug(editor.project.title));
@@ -310,9 +310,11 @@
       for (const system of systems) {
         const measure = system.hands.find((h) => h.hand === handName)?.stream.measures.find((m) => m.index === spot.measure);
         if (!measure) continue;
-        const per = measure.resolution / spot.resolution;
-        const from = measure.columnOf[spot.cell * per];
-        const to = measure.columnOf[(spot.cell + 1) * per - 1] + 1;
+        const r = measure.resolution;
+        const first = Math.min(r - 1, Math.floor(spot.at * r + 1e-9));
+        const last = Math.max(first, Math.min(r - 1, Math.ceil((spot.at + spot.length) * r - 1e-9) - 1));
+        const from = measure.columnOf[first];
+        const to = measure.columnOf[last] + 1;
         head = { measure, hand: handName, x: (from + (guess.head - whole) * (to - from)) * L * measure.unit };
       }
     }
@@ -435,7 +437,6 @@
         <StaticButton keys="i" on_close={() => run(() => editor.insertPrefix())}>insert{status.pendingInsert ? '…' : ''}</StaticButton>
         <StaticButton keys="enter" on_close={next}>next</StaticButton>
         <StaticButton keys="backspace" on_close={() => run(() => editor.backspace())}>delete</StaticButton>
-        <StaticButton keys="-" on_close={() => run(() => editor.lengthen())}>lengthen</StaticButton>
         <StaticButton keys="x" on_close={() => run(() => editor.clear())}>clear</StaticButton>
       </div>
       <!-- Your output: the octave and duration new notes are written in. j and k move the selected
@@ -448,19 +449,18 @@
         </span>
         <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>higher</StaticButton>
       </div>
-      <!-- Duration in measures: w asks for the denominator, then the numerator. -->
+      <!-- Duration in measures: w asks for the numerator, then the denominator. -->
       <div class="editor-group" aria-label="Duration">
         <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
         <span class="editor-duration" data-field="duration" data-value={`${status.num}/${status.den}`}>
-          <NumberField bind:this={numBox} value={status.num} label="duration numerator"
-            min={1} max={16 * (pendingDen ?? status.den)} enterTrigger={null} width="4ch"
+          <NumberField value={status.num} label="duration numerator" min={1} max={16 * 96} enterTrigger="w" width="4ch"
+            onchange={(value) => { pendingNum = value; void denBox?.enter(); }} />/<NumberField bind:this={denBox}
+            value={status.den} label="duration denominator" min={1} max={96} enterTrigger={null} width="4ch"
             onchange={(value) => {
-              const den = pendingDen ?? status.den;
-              pendingDen = undefined;
-              run(() => editor.setDuration(value, den));
-            }} />/<NumberField value={status.den} label="duration denominator"
-            min={1} max={96} enterTrigger="w" width="4ch"
-            onchange={(value) => { pendingDen = value; void numBox?.enter(); }} />
+              const num = pendingNum ?? status.num;
+              pendingNum = undefined;
+              run(() => editor.setDuration(num, value));
+            }} />
         </span>
         <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
       </div>

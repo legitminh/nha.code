@@ -4,10 +4,17 @@ import { Editor, fromSong, newProject, parseProject, pitchOf, toSong } from '../
 import { Timeline } from '../src/lib/sheet/timeline.ts';
 import { flattenStreams } from '../src/lib/sheet/types.ts';
 
-/** Cells of a line as text: digits for notes (octave ignored), - for holds, . for empty. */
-const text = (editor: Editor, measure = 0, line = 0, hand = 'right') =>
-  editor.project.measures[measure].streams[hand].lines[line].cells.map((cell) =>
-    cell === null ? '.' : cell === 'hold' ? '-' : ((cell.midi - 21) % 12).toString(16)).join('');
+/**
+ * Cells of a line as text: digits for notes (octave ignored), - for holds, . for empty. A measure
+ * takes the grid its notes need (1 cell for an empty one); the text shows at least 4 cells (a
+ * multiple of its own), so quarters read the same in every measure.
+ */
+const text = (editor: Editor, measure = 0, line = 0, hand = 'right') => {
+  const cells = editor.project.measures[measure].streams[hand].lines[line].cells;
+  const k = Math.max(1, (cells.length * 4 / gcdOf(cells.length, 4)) / cells.length);
+  return cells.map((cell) => (cell === null ? '.' : cell === 'hold' ? '-' : ((cell.midi - 21) % 12).toString(16)) + (cell === null ? '.' : '-').repeat(k - 1)).join('');
+};
+const gcdOf = (a: number, b: number): number => (b ? gcdOf(b, a % b) : a);
 const midis = (editor: Editor, measure = 0, line = 0) =>
   editor.project.measures[measure].streams.right.lines[line].cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : null));
 
@@ -50,7 +57,7 @@ test('digits stack a chord in one frame, low to high; Enter moves to the next fr
   type(editor, 'a . b . 0 .');
   assert.equal(text(editor), '2ab0');
   assert.deepEqual(editor.cursor, { measure: 1, stream: 'right', line: 0, cell: 0 });
-  assert.equal(editor.project.measures[1].resolution, 4);
+  assert.equal(editor.project.measures[1].resolution, 1);  // empty, the cursor at its start: one cell
 });
 
 test('a typed note at the end of a frame keeps the octave and goes where its pitch belongs', () => {
@@ -89,11 +96,12 @@ test('notes last the duration: 1/4 of a measure at first; h and l step its denom
   const editor = new Editor(newProject());
   assert.deepEqual(editor.duration, { num: 1, den: 4 });
   editor.setDuration(2, 4);
-  assert.equal(editor.widthCells(), 2);
+  assert.equal(editor.widthCells(4), 2);
   // A half note: Enter goes one step on, 1 over the duration's denominator: a half.
   type(editor, '3 .');
   assert.equal(text(editor), '3-..');
-  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 2]);
+  assert.equal(editor.project.measures[0].resolution, 2);  // halves need only 2 cells
+  assert.deepEqual([editor.cursor.line, editor.cursor.cell], [0, 1]);
   editor.setDuration(1, 4);
   editor.shiftWidth(-1);  // h: shorter
   assert.deepEqual(editor.duration, { num: 1, den: 5 });
@@ -101,32 +109,32 @@ test('notes last the duration: 1/4 of a measure at first; h and l step its denom
   assert.deepEqual(editor.duration, { num: 1, den: 3 });
 });
 
-test('a duration is a fraction of measures; each measure takes the grid its notes need, 4 at least', () => {
+test('a duration is a fraction of measures; each measure takes the grid its notes need', () => {
   const editor = new Editor(newProject());
   const measure = () => editor.project.measures[0];
   editor.setDuration(3, 4);
-  assert.equal(editor.widthCells(), 3);
+  assert.equal(editor.widthCells(4), 3);
   editor.setDuration(2, 2);
   assert.deepEqual(editor.duration, { num: 1, den: 1 });
-  // Triplets: Enter steps a third; the measure shows 12 cells (4 and 3), every line on that grid.
+  // Triplets: Enter steps a third; the measure has 3 cells.
   editor.setDuration(1, 3);
   type(editor, '3 . 4 . 5');
-  assert.equal(measure().resolution, 12);
+  assert.equal(measure().resolution, 3);
   assert.equal(text(editor), '3---4---5---');
-  // A quarter over them: still 12.
+  // A quarter over them: 12, every line on that grid.
   editor.placeCursor(0, 0);  // above the 3
   editor.setDuration(1, 4);
   type(editor, '7');
   assert.equal(measure().resolution, 12);
   assert.equal(text(editor, 0, 1), '7--.........');
   assert.ok(measure().streams.right.lines.every((line) => line.resolution === undefined && line.cells.length === 12));
-  // Without the triplets the measure goes back to 4.
+  // Without its notes the measure goes back to one cell (the cursor at its start).
   const once = new Editor(newProject());
   once.setDuration(1, 3);
   type(once, '3');
-  assert.equal(once.project.measures[0].resolution, 12);
+  assert.equal(once.project.measures[0].resolution, 3);
   type(once, '<');
-  assert.equal(once.project.measures[0].resolution, 4);
+  assert.equal(once.project.measures[0].resolution, 1);
   editor.setDuration(1, 97);
   assert.match(editor.message, /up to 96/);
   editor.setDuration(17, 1);
@@ -230,7 +238,7 @@ test('a note runs on past its measure: l goes beyond a measure, and a taken line
   const editor = new Editor(newProject());
   type(editor, '. .');
   editor.setDuration(6, 4);
-  assert.equal(editor.widthCells(), 6);
+  assert.equal(editor.widthCells(4), 6);
   type(editor, '3');
   assert.equal(text(editor, 0), '..3-');
   assert.equal(text(editor, 1), '----');
@@ -297,15 +305,15 @@ test('h and l step the denominator of the selected note, which becomes the defau
   const resolution = () => editor.project.measures[0].resolution;
   type(editor, '3');
   editor.nodeStep(-1);  // on the 3
-  editor.shiftWidth(-1);  // h: 1/4 → 1/5: the measure goes to 20
+  editor.shiftWidth(-1);  // h: 1/4 → 1/5: the measure goes to 5
   assert.deepEqual(editor.noteDuration(), { num: 1, den: 5 });
   assert.deepEqual(editor.duration, { num: 1, den: 5 });  // the default too
-  assert.equal(resolution(), 20);
+  assert.equal(resolution(), 5);
   assert.equal(text(editor), '3---' + '.'.repeat(16));
   editor.shiftWidth(1);  // l: back to 1/4, and the measure to 4
   assert.equal(text(editor), '3...');
-  editor.shiftWidth(1);  // 1/3: 12
-  assert.equal(resolution(), 12);
+  editor.shiftWidth(1);  // 1/3: 3
+  assert.equal(resolution(), 3);
   assert.equal(text(editor), '3---' + '.'.repeat(8));
   editor.shiftWidth(1);
   editor.shiftWidth(1);
@@ -431,23 +439,18 @@ test('streams round-trip through the song format; notes of a stream that is not 
   assert.equal(new Timeline(song).events.length, 0);
 });
 
-test('- with the cursor on a note lengthens it by a timeframe, across the barline, pushing a note in the way up', () => {
+test('a selected note made longer runs across the barline, pushing a note in the way up', () => {
   const editor = new Editor(newProject());
   type(editor, '. . 3 . 5');
   editor.frameStep(-1);
   editor.nodeStep(-1);  // on the 3
   assert.deepEqual([editor.cursor.cell, editor.cursor.line], [2, 0]);
-  editor.lengthen();
+  editor.setDuration(2, 4);
   assert.equal(text(editor, 0, 0), '..3-');
   assert.equal(text(editor, 0, 1), '...5');  // the 5 moved up a line
-  editor.lengthen();
+  editor.setDuration(3, 4);
   assert.equal(text(editor, 1, 0), '-...');  // on into the next measure
   assert.deepEqual([editor.cursor.cell, editor.cursor.line], [2, 0]);
-  // Not on a note (the slot above it): nothing changes.
-  editor.nodeStep(1);
-  editor.lengthen();
-  assert.equal(text(editor, 0, 0), '..3-');
-  assert.equal(editor.message, '- lengthens the note under the cursor');
 });
 
 test('lines exist only where they are used: leaving an empty line removes it', () => {

@@ -55,7 +55,7 @@ test('a single played key on a selected note replaces it; a key after i inserts;
   editor.nodeStep(-1);  // on the 3 (two cells long)
   const cells = () => editor.project.measures[0].streams.right.lines.map((line) => line.cells.map((cell) => (cell && cell !== 'hold' ? cell.midi : cell)));
   editor.writePlayed([{ midi: pitchOf(5, 7), start: 0, end: 1 }]);
-  assert.deepEqual(cells(), [[pitchOf(5, 7), 'hold', null, null]]);
+  assert.deepEqual(cells(), [[pitchOf(5, 7), null]]);  // a half note: the measure has 2 cells
   assert.deepEqual([editor.cursor.line, editor.cursor.cell, editor.octave], [0, 0, 5]);
   // i then a key: a new note at the cursor instead.
   editor.insertPrefix();

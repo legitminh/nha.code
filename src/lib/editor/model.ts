@@ -99,7 +99,7 @@ function place(items: Segment[], resolution: number): Cell[] {
   return cells;
 }
 
-const TIDIED = ['typeNote', 'replace', 'write', 'writeKey', 'next', 'backspace', 'lengthen', 'clear', 'setDuration', 'shiftWidth',
+const TIDIED = ['typeNote', 'replace', 'write', 'writeKey', 'next', 'backspace', 'clear', 'setDuration', 'shiftWidth',
   'frameStep', 'nodeStep', 'jump', 'pick', 'selectStream', 'deleteNode', 'addStream', 'addMeasure', 'deleteMeasure', 'writePlayed', 'writeLive', 'placeCursor'] as const;
 
 export class Editor {
@@ -413,22 +413,6 @@ export class Editor {
     // From an empty frame the cursor steps back; on a note it stays with that note.
     if (!starts.length) this.placeCursor(previous.measure, previous.at);
     else if (!before.length) this.message = 'nothing to delete';
-  }
-
-  /**
-   * `-` with the cursor on a note: the note lasts one step longer (1 over the duration's
-   * denominator: a quarter at 1/4), across the barline if it ends there. A note already in the
-   * way on that line moves up a line. The duration for new notes stays.
-   */
-  lengthen() {
-    this.pendingOctave = false;
-    this.pendingInsert = false;
-    const current = this.noteDuration();
-    if (!current) { this.message = '- lengthens the note under the cursor'; return; }
-    const den = this.duration.den;
-    const longer = reduce(current.num * den + current.den, current.den * den);
-    if (longer.num / longer.den > MAX_WIDTH_MEASURES) { this.message = `a duration is at most ${MAX_WIDTH_MEASURES} measures`; return; }
-    if (this.resize(longer) && !this.message) this.message = `note ${longer.num}/${longer.den}`;
   }
 
   /** x: removes the note under the cursor (on a dash, cuts the note it belongs to there). */
@@ -1164,15 +1148,15 @@ export class Editor {
   }
 
   /**
-   * The grid each measure needs: the least common multiple of the default 4 and the denominators
-   * of every note's start and end in it (and of the cursor's moment in its measure), so 1/3 and
-   * 1/4 notes in one measure make 12 cells. Every line of the measure takes it. Runs after
+   * The grid each measure needs: the least common multiple of the denominators of every note's
+   * start and end in it and of the cursor's moment in its measure, so 1/3 and 1/4 notes in one
+   * measure make 12 cells, a measure of one whole note 1 cell. Every line of the measure takes it. Runs after
    * each command.
    */
   tidy() {
     this.markChanges();
     this.project.measures.forEach((measure, index) => {
-      let need = DEFAULT_RESOLUTION;
+      let need = 1;
       let mixed = false;
       for (const stream of Object.values(measure.streams)) {
         for (const line of stream.lines) {
@@ -1243,25 +1227,37 @@ export class Editor {
   // ── Live playing ─────────────────────────────────────────────────────────
 
   /**
-   * The cells after the cursor along its line, as time goes on: across barlines into the
-   * same line of the next measures (past the last measure, measures like the last one).
-   * `seconds` is how long each cell lasts, from the measure's f and the line's resolution.
+   * Live playing's cells: steps of 1 over the duration's denominator from the cursor's moment, as
+   * time goes on across barlines (past the last measure, measures like the last one). Each has its
+   * measure, its moment there and `seconds`, how long it lasts at that measure's f.
    */
-  track(count: number): { measure: number; cell: number; resolution: number; seconds: number }[] {
-    const out: { measure: number; cell: number; resolution: number; seconds: number }[] = [];
-    let { measure, cell } = this.cursor;
-    const line = this.cursor.line;
+  track(count: number): { measure: number; at: number; length: number; seconds: number }[] {
+    const step = 1 / this.duration.den;
+    const [start] = this.span();
     const last = this.project.measures.length - 1;
-    const resolutionAt = (m: number) => {
-      const source = this.project.measures[Math.min(m, last)];
-      const own = m <= last ? source.streams[this.cursor.stream].lines[line] : undefined;
-      return own ? lineResolution(source, own) : (m === this.cursor.measure ? this.resolutionOf() : source.resolution);
-    };
-    let r = resolutionAt(measure);
-    while (out.length < count) {
-      if (cell >= r) { measure++; cell = 0; r = resolutionAt(measure); continue; }
-      out.push({ measure, cell, resolution: r, seconds: 1 / (this.fAt(Math.min(measure, last)) * r) });
-      cell++;
+    return Array.from({ length: count }, (_, k) => {
+      const { measure, at } = this.offset(this.cursor.measure, start + k * step);
+      return { measure, at, length: step, seconds: step / this.fAt(Math.min(measure, last)) };
+    });
+  }
+
+  /** A moment `time` measures after the start of measure `from`, on its measure's grid (made finer if needed; measures added past the last). */
+  private gridPoint(from: number, time: number) {
+    const { measure, at } = this.offset(from, time);
+    while (measure >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
+    const r = this.measure(measure).resolution;
+    if (Math.abs(at * r - Math.round(at * r)) > 1e-6) this.regrid(measure, lcm(r, denominatorOf(at)));
+    return { measure, cell: Math.round(at * this.measure(measure).resolution) };
+  }
+
+  /** The cells from one moment to another (in measures after the start of measure `from`), across barlines. */
+  private cellsBetween(from: number, start: number, end: number) {
+    const out: { measure: number; cell: number }[] = [];
+    let time = start;
+    for (let guard = 0; guard < 100000 && time < end - EPSILON; guard++) {
+      const spot = this.gridPoint(from, time);
+      out.push(spot);
+      time = spot.measure - from + (spot.cell + 1) / this.measure(spot.measure).resolution;
     }
     return out;
   }
@@ -1303,8 +1299,11 @@ export class Editor {
   writeLive(notes: { midi: number; start: number; end: number; confirmed?: number }[], pending?: Set<string>) {
     if (!notes.length) return;
     const base = { ...this.cursor };
+    const step = 1 / this.duration.den;
+    const [origin] = this.span();
     const length = Math.max(...notes.map((note) => note.end));
-    const track = this.track(length + 1);
+    // Every step's edge on its measure's grid first, so the cells below stay put.
+    for (let k = 0; k <= length; k++) this.gridPoint(base.measure, origin + k * step);
     // Lines: like stacking a chord, each note goes just above the lower notes it overlaps.
     const levels = new Map<(typeof notes)[number], number>();
     const sorted = [...notes].sort((a, b) => a.midi - b.midi || a.start - b.start);
@@ -1315,20 +1314,21 @@ export class Editor {
     }
     for (const note of [...sorted].sort((a, b) => (levels.get(a)! - levels.get(b)!) || a.start - b.start)) {
       const line = base.line + levels.get(note)!;
+      let head = true;
       for (let k = note.start; k < note.end; k++) {
-        const spot = track[k];
-        while (spot.measure >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
-        const measure = this.measure(spot.measure);
-        const lines = measure.streams[base.stream].lines;
-        while (lines.length <= line) lines.push(emptyLine(spot.resolution, spot.resolution === measure.resolution ? undefined : spot.resolution));
-        const cursor = { measure: spot.measure, stream: base.stream, line, cell: spot.cell };
-        lines[line].cells[spot.cell] = k === note.start ? { midi: this.fit(note.midi, cursor) } : 'hold';
-        if (pending && k - note.start >= (note.confirmed ?? note.end - note.start)) pending.add(cellKey(cursor));
+        for (const spot of this.cellsBetween(base.measure, origin + k * step, origin + (k + 1) * step)) {
+          const measure = this.measure(spot.measure);
+          const lines = measure.streams[base.stream].lines;
+          while (lines.length <= line) lines.push(emptyLine(measure.resolution));
+          const cursor = { measure: spot.measure, stream: base.stream, line, cell: spot.cell };
+          lines[line].cells[spot.cell] = head ? { midi: this.fit(note.midi, cursor) } : 'hold';
+          head = false;
+          if (pending && k - note.start >= (note.confirmed ?? note.end - note.start)) pending.add(cellKey(cursor));
+        }
       }
     }
-    const after = track[length];
-    while (after.measure >= this.project.measures.length) this.project.measures.push(this.newMeasure(this.measure(this.project.measures.length - 1).resolution));
-    this.placeCursor(after.measure, after.cell / after.resolution);
+    const after = this.offset(base.measure, origin + length * step);
+    this.placeCursor(after.measure, after.at);
     this.message = '';
   }
 

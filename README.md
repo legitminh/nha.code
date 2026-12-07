@@ -297,9 +297,10 @@ saved in the browser.
 The measure is the unit: each measure is split into cells of its **resolution**, and speed is
 **f**, the measure frequency in measures per second (shown like a tempo mark; there are no beats
 per minute). The resolution is not set by hand: each measure takes the grid its notes need, the
-least common multiple of 4 and the denominators of every note's start and end in it (and of the
-cursor's place there), and every line of the measure uses it. Quarter notes keep a measure at 4
-cells; 1/3 and 1/4 notes in the same measure make it 12; when the triplets go, it is 4 again.
+least common multiple of the denominators of every note's start and end in it and of the cursor's
+place there, and every line of the measure uses it. Quarter notes make a measure of 4 cells, halves
+2, one whole note 1, triplets 3; 1/3 and 1/4 notes in the same measure make it 12, and when the
+triplets go it is 4 again. An empty measure with the cursor at its start is one cell.
 Inside a measure's stream, notes stack on **lines**: a line holds notes one after another, and a
 line above holds higher pitches.
 
@@ -324,9 +325,8 @@ there), where new notes go.
   third at 1/3), whatever notes start in between. On an empty frame Enter leaves a rest; past the
   measure's end it goes into the next measure (a new one past the last). The cursor lands above
   the notes still sounding there.
-- **-** with the cursor on a note makes it one step longer (1/4 → 2/4 at the default duration,
-  across the barline if it ends there; the duration for new notes stays); a note in the way on that line moves up a line. **k** and **j** raise
-  and lower it an octave, unless that would break the lines' pitch order.
+- **k** and **j** with the cursor on a note raise and lower it an octave, unless that would break
+  the lines' pitch order.
 - **Backspace** deletes the note before the cursor, like text. Above the chord 3 4 that is the 4;
   with the cursor on the 4 it is the 3, and the notes above move down a line to close the gap
   (the 4 keeps its length). With nothing below the cursor in its frame, it deletes the top note
@@ -342,8 +342,8 @@ there), where new notes go.
   (reversed with Order: inverted).
 - Your output, the octave and duration new notes are written in, shows on the toolbar as
   **lower** [octave] **higher** and **shorter** [numerator]/[denominator] **longer**.
-- The **duration** is a fraction of measures, 1/4 at first. **w** asks for its denominator, then
-  its numerator (**w 4** Enter **3** Enter is 3/4; up to 16 measures, denominators up to 96). With
+- The **duration** is a fraction of measures, 1/4 at first. **w** asks for its numerator, then
+  its denominator (**w 3** Enter **4** Enter is 3/4; up to 16 measures, denominators up to 96). With
   the cursor on a note it sets that note's duration too; either way it becomes the duration of new
   notes. **h** and **l** (shorter, longer) step the denominator up or down by one (1/4 → 1/5 or
   1/3), of the selected note's duration when on a note (which then becomes the default). The
@@ -358,8 +358,8 @@ there), where new notes go.
 - **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine
   (`src/lib/editor/live.ts`, standalone: it takes key events in time and a clock that turns seconds
   into cells) guesses what is being played: every note starts and ends at the nearest cell (at least
-  one cell), keys played together stack on lines like a chord, and cells take the measure's f and the
-  line's resolution. While keys are down the guess is drawn on the sheet, cells time has passed
+  one cell), keys played together stack on lines like a chord. Its cells are steps of the duration
+  (1 over its denominator: quarters at 1/4) from the cursor, at each measure's f. While keys are down the guess is drawn on the sheet, cells time has passed
   filled in and the rest as a half-opaque outline, with a line at the head (how long the keys have
   been held). Hold 5.0 and 5.b for 2.75 cells and 0 and b show filled for the first cell, two filled
   dashes for the second and two outlined dashes for the third (2.75 rounds to 3); release, and three
