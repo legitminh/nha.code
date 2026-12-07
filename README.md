@@ -350,6 +350,8 @@ there), where new notes go.
   least finer resolution that has the end (1/3 on a line of 4 makes it 12), its notes keeping
   their times. A note runs on across barlines and is never cut short: a note already further
   along its line moves up a line.
+- The editor's number fields open showing their number selected, so typing replaces it; Enter
+  applies it (even the same number).
 - The octave for new notes starts at 4. **o** opens its field (**o 5** Enter: octave 5); at the
   end of a frame, **j** and **k** (lower, higher) step it.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by

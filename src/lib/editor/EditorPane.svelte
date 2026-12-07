@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, Document, HorizontalSlider, InputFrame, NumberBox, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
+  import { Button, Document, HorizontalSlider, InputFrame, StaticButton, StaticInteractable, SubKeyframe, create_input_frame, input_frame_manager, min_box } from '@legitminh/keyflow';
   import { untrack } from 'svelte';
   import type { InstrumentDefinition } from '../audio/types';
   import { Player } from '../sheet/player.svelte';
@@ -15,6 +15,7 @@
   import { LiveEngine, cellClock, type LiveGuess } from './live';
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
   import SideMarks from '../sheet/SideMarks.svelte';
+  import NumberField from './NumberField.svelte';
   import StreamMenu from './StreamMenu.svelte';
   import PlayButton from '../sheet/PlayButton.svelte';
   import { streamOf } from '../sheet/types';
@@ -210,10 +211,6 @@
   /** The duration's numerator field, and the denominator just entered (w asks for it first). */
   let numBox = $state<{ enter: () => Promise<void> }>();
   let pendingDen = $state<number | undefined>();
-  // The fields hold NaN between entries (showing the duration through `format`), so every entry
-  // counts as a change, even one that repeats the current number.
-  let numDraft = $state(NaN);
-  let denDraft = $state(NaN);
 
   function exportJson() {
     const song = toSong(editor.project, slug(editor.project.title));
@@ -444,7 +441,7 @@
       <div class="editor-group" aria-label="Octave">
         <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
         <span class="editor-octave" data-field="octave" data-value={status.octave} style:color={octaveLineColor(status.octave)}>
-          <NumberBox label="octave" value={status.octave} min={0} max={8} enterTrigger="o" width="3ch"
+          <NumberField label="octave" value={status.octave} min={0} max={8} enterTrigger="o" width="3ch"
             onchange={(value) => run(() => editor.setOctave(value))} />
         </span>
         <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>higher</StaticButton>
@@ -453,15 +450,15 @@
       <div class="editor-group" aria-label="Duration">
         <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
         <span class="editor-duration" data-field="duration" data-value={`${status.num}/${status.den}`}>
-          <NumberBox bind:this={numBox} bind:value={numDraft} format={() => String(status.num)} label="duration numerator"
+          <NumberField bind:this={numBox} value={status.num} label="duration numerator"
             min={1} max={16 * (pendingDen ?? status.den)} enterTrigger={null} width="4ch"
             onchange={(value) => {
               const den = pendingDen ?? status.den;
-              pendingDen = undefined; numDraft = NaN;
+              pendingDen = undefined;
               run(() => editor.setDuration(value, den));
-            }} />/<NumberBox bind:value={denDraft} format={() => String(status.den)} label="duration denominator"
+            }} />/<NumberField value={status.den} label="duration denominator"
             min={1} max={96} enterTrigger="w" width="4ch"
-            onchange={(value) => { pendingDen = value; denDraft = NaN; void numBox?.enter(); }} />
+            onchange={(value) => { pendingDen = value; void numBox?.enter(); }} />
         </span>
         <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
       </div>
@@ -504,15 +501,15 @@
     <div class="editor-info" role="status">
       {#if focused}
         <!-- Fields that configure: each opens with its key, Enter or Escape applies. -->
-        <label>measure <NumberBox label="measure" value={status.measure} min={1} max={Math.max(2, status.measures)} enterTrigger="g"
+        <label>measure <NumberField label="measure" value={status.measure} min={1} max={Math.max(2, status.measures)} enterTrigger="g"
           onchange={(value) => { run(() => editor.jump(value)); void lineBox?.enter(); }} />/{status.measures}</label>
-        <label>line <NumberBox bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="n"
+        <label>line <NumberField bind:this={lineBox} label="line" value={status.line} min={0} max={Math.max(1, status.lines - 1)} enterTrigger="n"
           onchange={(value) => run(() => editor.jump(status.measure, value))} /></label>
-        <label>measure resolution <NumberBox label="measure resolution" value={status.resolution} min={1} max={96} enterTrigger="rm"
+        <label>measure resolution <NumberField label="measure resolution" value={status.resolution} min={1} max={96} enterTrigger="rm"
           onchange={(value) => run(() => editor.setMeasureResolution(value))} /></label>
-        <label>line resolution <NumberBox label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
+        <label>line resolution <NumberField label="line resolution" value={status.cells} min={1} max={96} enterTrigger="rl"
           onchange={(value) => run(() => editor.setLineResolution(value))} /></label>
-        <label>f <NumberBox label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
+        <label>f <NumberField label="measures per second" value={status.f} min={0.001} max={20} step={0.001} enterTrigger="f"
           onchange={(value) => run(() => editor.setF(value))} /></label>
       {:else}
         <span data-field="measure">measure {status.measure}/{status.measures}</span>

@@ -44,10 +44,14 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
   // w asks for the duration's denominator, then its numerator (in measures): w 2 1 is a half note.
   // 3 writes 3 and its dash. Enter goes one timeframe on whatever the duration (onto the dash), so
   // twice; w 4 1 back to quarters, a Enter b Enter fills measure 1, and the next frame is in a new measure 2.
+  // Each field opens showing its number selected, so typing replaces it.
   await expect(editor).toHaveAttribute('data-duration', '1/4');
   await type(page, 'w');
-  await enterNumber(page, '2');
-  await enterNumber(page, '1');
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => { const t = document.activeElement as HTMLTextAreaElement; return [t.value, t.selectionStart, t.selectionEnd]; })).toEqual(['4', 0, 1]);
+  await type(page, '2', 'Enter');
+  await page.waitForTimeout(100);
+  await type(page, '1', 'Enter');
   await expect(editor).toHaveAttribute('data-duration', '1/2');
   await type(page, '3', 'Enter', 'Enter', 'w');
   await enterNumber(page, '4');
