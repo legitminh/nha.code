@@ -10,7 +10,7 @@
 </script>
 
 <!-- "playback" menu (O): Start playback from → pick a measure on the sheet; Speed scales the tempo. -->
-<SubKeyframe label="playback" enterTrigger="o" {disabled} class="toolbar-menu playback-menu">
+<SubKeyframe label="play" enterTrigger="o" {disabled} class="toolbar-menu playback-menu">
   {#snippet children(menu)}
     <Button on_close={() => { menu.exit(); onpick(); }}>start playback from</Button>
     <div class="speed-setting">

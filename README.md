@@ -82,17 +82,17 @@ keyboard then, and gives it back when the mouse moves to the sheet).
 
 ### Sheet screen
 
-The sheet's tools include a **▶/⏸** play button (P) and the song title, a 16-character Keyflow
+The sheet's tools include a **▶/■** play button (P) and the song title, a 16-character Keyflow
 `BoundedText` that scrolls itself in a loop when longer (no scrollbar); the title (M) opens the song screen.
 
 Playback works like MuseScore's: ▶ plays the song from the playhead with the
-app's instrument pack, following the score's speed (f) changes, and ⏸ pauses. The
+app's instrument pack, following the score's speed (f) changes, and ■ (a shaded square) pauses. The
 current time frame is highlighted, and clicking any measure moves the playhead
 there (playback continues from it). **Sheet pane → Playback** hides the tool and
 **Playback instrument** picks grand piano, violin, cello or flute.
 
-The sheet's tools read, left to right: **◂ sheet** (Escape), **playback** (O), ▶/⏸ (P), the song title (M),
-**metronome** (T), the metronome's ▶/⏸ (N) and **export** (E). When the window is too narrow, the toolbar
+The sheet's tools read, left to right: **◂ sheet** (Escape), **play** (O), ▶/■ (P), the song title (M),
+**metronome** (T), the metronome's ▶/■ (N) and **export** (E). When the window is too narrow, the toolbar
 wraps whole items onto new rows rather than squeezing them, and its menus open below the last row.
 
 - **export** saves the sheet as a PDF (the only format for now) on A4 paper, drawn as
@@ -109,7 +109,7 @@ wraps whole items onto new rows rather than squeezing them, and its menus open b
   page count and scale. **Preview** shows every page as it will print, with **export pdf**
   there. The settings are remembered.
 
-- **playback → Start playback from** puts a ▶ triangle (a Keyflow `ButtonPositional`)
+- **play → Start playback from** puts a ▶ triangle (a Keyflow `ButtonPositional`)
   at the start of every measure in its own input frame: click one or type its
   shortcut to start there, Escape cancels, and the sheet keeps scrolling.
 - The metronome follows the score's meter and speed from the playhead (or along with
@@ -124,7 +124,7 @@ wraps whole items onto new rows rather than squeezing them, and its menus open b
 - The sustain pedal gets its own thin stream (a bracket while held, a notch on a
   pedal change) when the score has pedal marks: below the music by default, or above
   via **Sheet pane → Pedal**. Playback presses and lifts the pedal too.
-- **playback** and **metronome** each have a Keyflow `HorizontalSlider` for speed
+- **play** and **metronome** each have a Keyflow `HorizontalSlider` for speed
   (×0.25–×2, step 0.05), remembered per browser.
 - **Sheet pane → Articulations** (on by default) shows note modifiers: staccato
   dots, tenuto lines, accents, trills (*tr*), fermatas and, on grace notes, a
@@ -365,11 +365,11 @@ there), where new notes go.
 
 Everything else:
 
-- **p** plays the project (with Settings → Sheet pane's playback instrument; there is no
+- **p** (▶, ■ while playing) plays the project (with Settings → Sheet pane's playback instrument; there is no
   metronome in the editor) and **p** again stops it. Play starts at the cursor by default and
   never moves it: a highlight follows the music, and stopping (or any key that edits or moves)
   puts the highlight back on the cursor, so **p** plays from there again.
-- **y** opens the **playback** menu: start from the cursor or the beginning, and the speed. Both
+- **y** opens the **play** menu (just before ▶): start from the cursor or the beginning, and the speed. Both
   are saved in the browser.
 - The cursor is a highlight like the playhead, grey while the editor does not have the keyboard.
 - **Escape** leaves the editor (back to the app tools).

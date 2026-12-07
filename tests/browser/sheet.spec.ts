@@ -407,7 +407,7 @@ test('sheet playback plays, pauses, seeks to a clicked measure, and is configura
 
   await page.keyboard.press('p');
   await expect(play).toHaveAttribute('data-playing', 'true');
-  await expect(play).toContainText('⏸');
+  await expect(play).toContainText('■');
   await expect.poll(() => page.evaluate(() => (window as any).__playProbe.starts), { timeout: 10000 }).toBeGreaterThan(2);
   await expect(page.locator('.playhead')).toHaveCount(1);
 

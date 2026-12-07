@@ -16,6 +16,7 @@
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
   import SideMarks from '../sheet/SideMarks.svelte';
   import StreamMenu from './StreamMenu.svelte';
+  import PlayButton from '../sheet/PlayButton.svelte';
   import { streamOf } from '../sheet/types';
 
   let { lineWidths, inverted = false, transposed = false, fold = true, textDirection = 'parallel', simplifyOctaveLine = true, persistentLines = false, holdSymbol = 'dash', disabled = false, instrument, toolsTarget, onactivate, onleave, onpreview }: {
@@ -464,8 +465,7 @@
         {/if}
       </div>
       <div class="editor-group" aria-label="Playback">
-        <StaticButton keys="p" on_close={togglePlay}>{playing ? 'pause' : 'play'}</StaticButton>
-        <SubKeyframe label="playback" enterTrigger="y" class="toolbar-menu editor-playback">
+        <SubKeyframe label="play" enterTrigger="y" class="toolbar-menu editor-playback">
           {#snippet children(menu)}
             <span>start from</span>
             <Button on_close={() => { setPlayFrom('cursor'); menu.exit(); }}>cursor{playFrom === 'cursor' ? ' ✓' : ''}</Button>
@@ -477,6 +477,7 @@
             </div>
           {/snippet}
         </SubKeyframe>
+        <PlayButton playing={!!playing} ontoggle={togglePlay} {disabled} class="editor-play" />
       </div>
       <div class="editor-group" aria-label="Cursor">
         <StaticButton keys="arrowleft" on_close={left}><span class="visually-hidden">left</span></StaticButton>
