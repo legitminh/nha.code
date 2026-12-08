@@ -41,21 +41,21 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
   await expect(page.locator('.editor-cursor')).toHaveAttribute('data-cell', '0');
   // f shows like a tempo marking.
   await expect(editor.locator('.sheet-mark').first()).toHaveText('f=0.5');
-  // w asks for the duration's numerator, then its denominator (in measures): w 1 2 is a half note.
-  // 3 writes it; Enter goes one step on (a half). w 1 4 back to quarters, a Enter b Enter fills
-  // measure 1 (3-ab), and the next frame is in a new measure 2.
-  // Each field opens showing its number selected, so typing replaces it.
+  // w sets the duration's numerator and d its denominator (in measures), each one hex digit
+  // typed with no Enter: d 2 is a half note. 3 writes it; Enter goes one step on (a half). d 4 back
+  // to quarters, a Enter b Enter fills measure 1 (3-ab), and the next frame is in a new measure 2.
   await expect(editor).toHaveAttribute('data-duration', '1/4');
-  await type(page, 'w');
-  await page.waitForTimeout(100);
-  expect(await page.evaluate(() => { const t = document.activeElement as HTMLTextAreaElement; return [t.value, t.selectionStart, t.selectionEnd]; })).toEqual(['1', 0, 1]);
-  await type(page, '1', 'Enter');
-  await page.waitForTimeout(100);
-  await type(page, '2', 'Enter');
+  await type(page, 'd');
+  const picker = page.locator('.hex-picker');
+  await expect(picker).toHaveAttribute('data-digits', '1');
+  // One button per hex digit, named in base 10; the digit box shows the current value grayed.
+  await expect(picker.locator('.hex-digits button')).toHaveCount(16);
+  await expect(picker.locator('.hex-digits button').last()).toContainText('15');
+  await expect(picker.locator('.hex-box')).toHaveText(['4']);
+  await type(page, '2');
+  await expect(picker).toHaveCount(0);
   await expect(editor).toHaveAttribute('data-duration', '1/2');
-  await type(page, '3', 'Enter', 'w');
-  await enterNumber(page, '1');
-  await enterNumber(page, '4');
+  await type(page, '3', 'Enter', 'd', '4');
   await type(page, 'a', 'Enter', 'b', 'Enter');
   expect(await notes(page)).toEqual(['3@72/0', 'a@79/0', 'b@80/0']);
   await expect(editor.locator('.hold')).toHaveCount(1);
@@ -71,14 +71,26 @@ test('the editor opens from the toolbar with one measure and writes a timeframe 
   await type(page, 'k');
   await expect(editor).toHaveAttribute('data-octave', '5');
   await expect(page.locator('.keyboard-view')).toHaveCount(1);
+  // Space adds a digit box: d space 1 0 is a denominator of 16 (hex 10), applied on the second digit.
+  await type(page, 'd', 'Space');
+  await expect(picker.locator('.hex-box')).toHaveText(['0', '4']);
+  await type(page, '1');
+  await expect(picker).toHaveAttribute('data-typed', '1');
+  await type(page, '0');
+  await expect(editor).toHaveAttribute('data-duration', '1/16');
+  // The octave goes up to 7: 8–f are disabled.
+  await type(page, 'o');
+  await expect(picker.locator('.hex-digits button').nth(7)).toBeEnabled();
+  await expect(picker.locator('.hex-digits button').nth(8)).toBeDisabled();
+  await type(page, 'Escape');
+  await expect(editor).toHaveAttribute('data-octave', '5');
 });
 
 test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k change the selected note', async ({ page }) => {
   await page.goto('/');
   await openEditor(page);
   // o opens the octave field: 5, then 4 writes in octave 5; the cursor waits above it, at the end of the frame.
-  await type(page, 'o');
-  await enterNumber(page, '5');
+  await type(page, 'o', '5');
   await expect(page.locator('[data-field="octave"]')).toHaveAttribute('data-value', '5');
   await type(page, '4');
   const cursor = page.locator('.editor-cursor');
@@ -88,8 +100,7 @@ test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k 
   expect(await notes(page)).toEqual(['6@87/0']);
   await expect(cursor).toHaveAttribute('data-line', '0');
   // i o 4 3: insert a 3 of octave 4 below it; the cursor stays on the 6.
-  await type(page, 'i', 'o');
-  await enterNumber(page, '4');
+  await type(page, 'i', 'o', '4');
   await type(page, '3');
   expect(await notes(page)).toEqual(['3@72/0', '6@87/1']);
   await expect(cursor).toHaveAttribute('data-line', '1');
@@ -111,14 +122,10 @@ test('digits stack a chord; typing on a note replaces it, i inserts; h, l, j, k 
   await type(page, 'h');
   await expect(duration).toHaveAttribute('data-value', '2/4');
   await expect(holds).toHaveCount(1);
-  // w 3 4 sets it to three quarters.
-  await type(page, 'w');
-  await enterNumber(page, '3');
-  await enterNumber(page, '4');
+  // w 3 sets it to three quarters, w 1 back to one.
+  await type(page, 'w', '3');
   await expect(duration).toHaveAttribute('data-value', '3/4');
-  await type(page, 'w');
-  await enterNumber(page, '1');
-  await enterNumber(page, '4');
+  await type(page, 'w', '1');
   await type(page, 'ArrowDown', 'Enter', '7');
   await expect(cursor).toHaveAttribute('data-cell', '1');
   // Backspace: the 7, then (its frame now empty) the previous frame's top note, the 6.
@@ -156,11 +163,9 @@ test('triplets over quarters, measure frequency, two streams, export and reload'
   await openEditor(page);
   // After 3 the cursor waits on line 1; back to the measure's start on that line.
   await type(page, '0', 'Enter', '1', 'Enter', '2', 'Enter', '3', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
-  // Triplets over the quarters (w 1 3): the measure takes 12 cells; there are no resolution fields.
+  // Triplets over the quarters (d 3): the measure takes 12 cells; there are no resolution fields.
   await expect(page.getByRole('textbox', { name: /resolution/ })).toHaveCount(0);
-  await type(page, 'w');
-  await enterNumber(page, '1');
-  await enterNumber(page, '3');
+  await type(page, 'd', '3');
   await type(page, '7', 'Enter', '8', 'Enter', '9', 'Enter');
   expect((await notes(page)).filter((note) => note.endsWith('/1'))).toEqual(['7@76/1', '8@77/1', '9@78/1']);
   // f sets measures per second for this measure.

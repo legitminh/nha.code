@@ -68,8 +68,8 @@ test('a typed note at the end of a frame keeps the octave and goes where its pit
   type(editor, '7');                 // 7 of octave 2: below the 8, not raised over it
   assert.deepEqual([0, 1].map((line) => midis(editor, 0, line)[0]), [pitchOf(2, 7), pitchOf(4, 8)]);
   assert.equal(editor.octave, 2);
-  editor.setOctave(9);
-  assert.match(editor.message, /octaves go from 0 to 8/);
+  editor.setOctave(8);
+  assert.match(editor.message, /octaves go from 0 to 7/);
   assert.equal(editor.octave, 2);
 });
 

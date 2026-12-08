@@ -349,19 +349,26 @@ there), where new notes go.
   (reversed with Order: inverted).
 - Your output, the octave and duration new notes are written in, shows on the toolbar as
   **lower** [octave] **higher** and **shorter** [numerator]/[denominator] **longer**.
-- The **duration** is a fraction of measures, 1/4 at first. **w** asks for its numerator, then
-  its denominator (**w 3** Enter **4** Enter is 3/4; up to 16 measures, denominators up to 96). With
-  the cursor on a note it sets that note's duration too; either way it becomes the duration of new
-  notes. The duration is kept as written (2/4 stays 2/4): only **w** sets the denominator. **h** and
-  **l** (shorter, longer) step the numerator down or up by one (2/4 → 1/4 or 3/4; 1 at least), of
-  the selected note's duration counted in that denominator when on a note (which then becomes the
-  default). The
-  measures the note covers take the finer grid it needs (up to 96 cells). A note runs on across barlines and is never cut short: a note already further
-  along its line moves up a line.
-- The editor's number fields open showing their number selected, so typing replaces it; Enter
-  applies it (even the same number). They take fractions like 4/3 too.
-- The octave for new notes starts at 4. **o** opens its field (**o 5** Enter: octave 5); at the
-  end of a frame, **j** and **k** (lower, higher) step it.
+- The **duration** is a fraction of measures, 1/4 at first. **w** sets its numerator and **d** its
+  denominator (**w 3** is 3/4 at a denominator of 4; **d 8** makes it 3/8; up to 16 measures,
+  denominators up to 96). With the cursor on a note it sets that note's duration too; either way it
+  becomes the duration of new notes. The duration is kept as written (2/4 stays 2/4): only **d**
+  sets the denominator. **h** and **l** (shorter, longer) step the numerator down or up by one
+  (2/4 → 1/4 or 3/4; 1 at least), of the selected note's duration counted in that denominator when
+  on a note (which then becomes the default). The measures the note covers take the finer grid it
+  needs (up to 96 cells). A note runs on across barlines and is never cut short: a note already
+  further along its line moves up a line.
+- The octave for new notes starts at 4 and goes from 0 to 7. **o** sets it (**o 5**: octave 5); at
+  the end of a frame, **j** and **k** (lower, higher) step it.
+- **Hex fields** (octave, numerator, denominator) are typed in base 16 with no Enter. The field's
+  key opens a page with a button per digit, keys **0**–**f**, each named by its base-10 value (**f**
+  is 15), and below them one digit box showing the current value's digit grayed. The typed digit
+  fills the box and the number applies at once. **Space** adds a digit box first (shown as
+  "digits: 2"), up to as many as the field's largest value needs: **d** Space **1 0** is a
+  denominator of 16. Digits that cannot give a number in range are disabled; Escape or back keeps
+  the value.
+- The status line's number fields (measure, line, f) open showing their number selected, so typing
+  replaces it; Enter applies it (even the same number). They take fractions like 4/3 too.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
   octaves (3 written over 3 becomes the next octave's 3).
 - **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine

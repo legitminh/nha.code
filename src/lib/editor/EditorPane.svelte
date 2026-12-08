@@ -10,12 +10,13 @@
   import { formatF } from '../sheet/types';
   import { octaveLineColor } from '../colors';
   import { isString, readPref, writePref } from '../preferences';
-  import { Editor, fromSong, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
+  import { Editor, MAX_OCTAVE, MIN_OCTAVE, fromSong, lineResolution, newProject, parseProject, pitchOf, toSong, type Project } from './model';
   import { importScore } from '../import';
   import { LiveEngine, cellClock, type LiveGuess } from './live';
   import Hold, { type HoldSymbol } from '../sheet/Hold.svelte';
   import SideMarks from '../sheet/SideMarks.svelte';
   import NumberField from './NumberField.svelte';
+  import HexField from './HexField.svelte';
   import StreamMenu from './StreamMenu.svelte';
   import PlayButton from '../sheet/PlayButton.svelte';
   import { streamOf } from '../sheet/types';
@@ -192,11 +193,11 @@
   }
   /**
    * Enter: the next timeframe, unless a focused control (a piano key, a button) takes the Enter
-   * itself. A closed field of the status line keeps the focus once applied: Enter is the editor's.
+   * itself. A closed field (status line, octave, duration) keeps the focus once applied: Enter is the editor's.
    */
   function next() {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && !active.closest('.editor-info') && active.closest('button, input, textarea, select, [role="button"]')) return;
+    if (active instanceof HTMLElement && !active.closest('.editor-info, .hex-field') && active.closest('button, input, textarea, select, [role="button"]')) return;
     run(() => editor.next());
   }
   // Up and Down go to the next higher or lower note (then on into the next or previous frame).
@@ -209,9 +210,6 @@
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
-  /** The duration's denominator field, and the numerator just entered (w asks for it first). */
-  let denBox = $state<{ enter: () => Promise<void> }>();
-  let pendingNum = $state<number | undefined>();
 
   function exportJson() {
     const song = toSong(editor.project, slug(editor.project.title));
@@ -460,23 +458,19 @@
       <div class="editor-group" aria-label="Octave">
         <StaticButton keys="j" on_close={() => run(() => editor.shiftOctave(-1))}>lower</StaticButton>
         <span class="editor-octave" data-field="octave" data-value={status.octave} style:color={octaveLineColor(status.octave)}>
-          <NumberField label="octave" value={status.octave} min={0} max={8} enterTrigger="o" width="3ch"
+          <HexField label="octave" value={status.octave} min={MIN_OCTAVE} max={MAX_OCTAVE} enterTrigger="o"
             onchange={(value) => run(() => editor.setOctave(value))} />
         </span>
         <StaticButton keys="k" on_close={() => run(() => editor.shiftOctave(1))}>higher</StaticButton>
       </div>
-      <!-- Duration in measures: w asks for the numerator, then the denominator. -->
+      <!-- Duration in measures: w sets the numerator, d the denominator (both typed in base 16). -->
       <div class="editor-group" aria-label="Duration">
         <StaticButton keys="h" on_close={() => run(() => editor.shiftWidth(-1))}>shorter</StaticButton>
         <span class="editor-duration" data-field="duration" data-value={`${status.num}/${status.den}`}>
-          <NumberField value={status.num} label="duration numerator" min={1} max={16 * 96} enterTrigger="w" width="4ch"
-            onchange={(value) => { pendingNum = value; void denBox?.enter(); }} />/<NumberField bind:this={denBox}
-            value={status.den} label="duration denominator" min={1} max={96} enterTrigger={null} width="4ch"
-            onchange={(value) => {
-              const num = pendingNum ?? status.num;
-              pendingNum = undefined;
-              run(() => editor.setDuration(num, value));
-            }} />
+          <HexField label="duration numerator" value={status.num} min={1} max={16 * status.den} enterTrigger="w"
+            onchange={(value) => run(() => editor.setDuration(value, status.den))} />/<HexField
+            label="duration denominator" value={status.den} min={1} max={96} enterTrigger="d"
+            onchange={(value) => run(() => editor.setDuration(status.num, value))} />
         </span>
         <StaticButton keys="l" on_close={() => run(() => editor.shiftWidth(1))}>longer</StaticButton>
       </div>
