@@ -18,6 +18,15 @@
     ]
   },
   {
+    "id": "fantaisie-impromptu",
+    "title": "Fantaisie-Impromptu, Op. 66",
+    "composer": "Frédéric Chopin",
+    "tags": [
+      "classical",
+      "western"
+    ]
+  },
+  {
     "id": "fur-elise",
     "title": "Für Elise",
     "composer": "Ludwig van Beethoven",
@@ -149,6 +158,42 @@
       "classical",
       "western",
       "orchestral"
+    ]
+  },
+  {
+    "id": "four-seasons-autumn",
+    "title": "The Four Seasons: Autumn, 3rd movement",
+    "composer": "Antonio Vivaldi",
+    "tags": [
+      "classical",
+      "western"
+    ]
+  },
+  {
+    "id": "four-seasons-spring",
+    "title": "The Four Seasons: Spring, 1st movement",
+    "composer": "Antonio Vivaldi",
+    "tags": [
+      "classical",
+      "western"
+    ]
+  },
+  {
+    "id": "four-seasons-summer",
+    "title": "The Four Seasons: Summer, 3rd movement",
+    "composer": "Antonio Vivaldi",
+    "tags": [
+      "classical",
+      "western"
+    ]
+  },
+  {
+    "id": "four-seasons-winter",
+    "title": "The Four Seasons: Winter, 1st movement",
+    "composer": "Antonio Vivaldi",
+    "tags": [
+      "classical",
+      "western"
     ]
   }
 ]

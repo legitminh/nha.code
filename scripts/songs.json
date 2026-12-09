@@ -13,5 +13,10 @@
   { "id": "sakura", "title": "Sakura Sakura", "composer": "Japanese traditional", "path": "./mxl/8/1/QmQ2V2JBKPsYPkPg4HbGqzM2wDZBefoC819zTZ1kgi8TUr.mxl", "tags": ["classical", "eastern"] },
   { "id": "arirang", "title": "Arirang", "composer": "Korean traditional", "path": "./mxl/0/55/QmaYPfaRcsG3bYM9e42SL3jaBGA1uhAHCyqgDEMzKd4h3X.mxl", "tags": ["classical", "eastern"] },
   { "id": "liebestraum-3", "title": "Liebestraum No. 3", "composer": "Franz Liszt", "tempo_scale": 0.75, "path": "./mxl/0/10/QmaAG3NLLT2ifXM5xTxJDTZYrzF7ZMUnxkuUikVLLb6VyR.mxl", "tags": ["classical", "western"] },
-  { "id": "orange-7oops", "title": "Orange (Your Lie in April)", "composer": "7!!", "path": "./mxl/13/25/QmViPmvX4QwB159FHdZyXUKR5uDPYTkoKogUfJJ6k317bQ.mxl", "tags": ["eastern"] }
+  { "id": "orange-7oops", "title": "Orange (Your Lie in April)", "composer": "7!!", "path": "./mxl/13/25/QmViPmvX4QwB159FHdZyXUKR5uDPYTkoKogUfJJ6k317bQ.mxl", "tags": ["eastern"] },
+  { "id": "fantaisie-impromptu", "title": "Fantaisie-Impromptu, Op. 66", "composer": "Frédéric Chopin", "path": "./mxl/15/3/QmX4y9HqzeCv1rTcbd5dCjkJKEC5yyjNagY3VRm6MPqyHp.mxl", "tags": ["classical", "western"] },
+  { "id": "four-seasons-spring", "title": "The Four Seasons: Spring, 1st movement", "composer": "Antonio Vivaldi", "path": "./mxl/2/54/Qmcy9qtMnJQ8BaWKEnd5Ao7cr9W8a1u9LC49WNbNGg9ShD.mxl", "tags": ["classical", "western"] },
+  { "id": "four-seasons-summer", "title": "The Four Seasons: Summer, 3rd movement", "composer": "Antonio Vivaldi", "path": "./mxl/13/14/QmVCyFhS2bCYTxPnCMLX3D5hMXBxKHT1Gt3J9GchhbcyiQ.mxl", "tags": ["classical", "western"] },
+  { "id": "four-seasons-autumn", "title": "The Four Seasons: Autumn, 3rd movement", "composer": "Antonio Vivaldi", "path": "./mxl/4/21/QmegiT7WLMvXAJm1aGnbSNh86TvypvkyrauaeUqu6FVvFY.mxl", "tags": ["classical", "western"] },
+  { "id": "four-seasons-winter", "title": "The Four Seasons: Winter, 1st movement", "composer": "Antonio Vivaldi", "path": "./mxl/17/30/QmZLQY6AE5u94cXBbFD8EnPsNT4NogesbpRa7cfk9iwfcM.mxl", "tags": ["classical", "western"] }
 ]
