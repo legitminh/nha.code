@@ -592,9 +592,20 @@
                       <line style:stroke={color[1]} x1={cx} y1={my - r} x2={cx + r} y2={my} />
                       <line style:stroke={color[2]} x1={cx - r} y1={my} x2={cx} y2={my + r} />
                       <line style:stroke={color[3]} x1={cx} y1={my + r} x2={cx + r} y2={my} />
+                    {:else if glyph.shape === 'triangle'}
+                      <!-- Points toward the higher octaves: left edge the lowest line, right edge the next, base the highest. -->
+                      {@const apex = flip(glyph.ys[2], height)}
+                      {@const base = flip(glyph.ys[0], height)}
+                      {@const r = Math.min(Math.abs(base - apex) / Math.sqrt(3), (x1 - x0) / 2)}
+                      <line style:stroke={color[0]} x1={cx - r} y1={base} x2={cx} y2={apex} />
+                      <line style:stroke={color[1]} x1={cx} y1={apex} x2={cx + r} y2={base} />
+                      <line style:stroke={color[2]} x1={cx - r} y1={base} x2={cx + r} y2={base} />
                     {:else}
-                      <line style:stroke={color[0]} x1={x0} y1={gt} x2={cx} y2={gb} />
-                      <line style:stroke={color[1]} x1={cx} y1={gb} x2={x1} y2={gt} />
+                      <!-- A wedge pointing toward the lower octaves, the lower line on the left. -->
+                      {@const apex = flip(glyph.ys[0], height)}
+                      {@const open = flip(glyph.ys[1], height)}
+                      <line style:stroke={color[0]} x1={x0} y1={open} x2={cx} y2={apex} />
+                      <line style:stroke={color[1]} x1={cx} y1={apex} x2={x1} y2={open} />
                     {/if}
                   </g>
                 {/each}

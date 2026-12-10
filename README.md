@@ -207,13 +207,15 @@ The sheet has no stave; it only shows which key is pressed when:
 - **Sheet pane → Simplify octave line** (on by default) shortens runs of octave lines
   in each column. Every four lines in a row past the red origin line, with no notes
   between them, become a diamond whose sides take their colors (green, blue, yellow,
-  cyan: top left, top right, bottom left, bottom right). Then every two remaining lines
-  in a row become a V, the first line's color on the left. A single line stays a line.
+  cyan: top left, top right, bottom left, bottom right). What remains becomes one shape:
+  three lines a triangle pointing toward the higher octaves (left edge the lowest line,
+  right edge the next, base the highest), two a wedge pointing toward the lower octaves
+  (the lower line on the left), and one stays a line. So 5 = 4+1, 6 = 4+2, 7 = 4+3.
 - **sheet pane → persistent octave lines** (off by default) keeps the octaves apart for
   readability: each octave, up to the highest in a stream line, gets its own band at one height
   along the whole line, as tall as its tallest column, and its octave line runs straight across.
   Off, every column stacks its notes as tightly as it can, so lines step between columns. With
-  simplify on, only octaves with no notes anywhere in the line become diamonds and V's.
+  simplify on, only octaves with no notes anywhere in the line become diamonds, triangles and wedges.
 - **sheet pane → hold symbol** picks how a held cell is drawn: a **dash** (default), a **dot**
   in the middle of the cell, or the note's **faded digit** (its digit and colour at half
   opacity). It applies to the sheet, the editor and the PDF export.

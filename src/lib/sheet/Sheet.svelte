@@ -31,7 +31,7 @@
     textDirection?: TextDirection;
     /** How repeated sections are shown; playback always follows them. */
     repeatMode?: RepeatMode;
-    /** Simplify octave line: in each column, four lines in a row past the origin become a diamond, then two become a V. */
+    /** Simplify octave line: in each column, runs of lines past the origin become diamonds (four), then a triangle (three), wedge (two) or line (one). */
     simplifyOctaveLine?: boolean;
     /** Persistent octave lines: each octave keeps its band and line along the whole stream. */
     persistentLines?: boolean;
@@ -364,7 +364,7 @@
                 x1={stream.x[line.from] * L + 1} x2={stream.x[line.to] * L - 1} y1={y} y2={y} />
             {/each}
             {#each stacked.glyphs as glyph}
-              <!-- Simplify octave line: a diamond for four lines, a V for two; colors go top left to bottom right. -->
+              <!-- Simplify octave line: a diamond for four lines, a triangle for three, a wedge for two. -->
               {@const x0 = stream.x[glyph.column] * L + 1}
               {@const x1 = stream.x[glyph.column + 1] * L - 1}
               {@const cx = (x0 + x1) / 2}
@@ -381,9 +381,20 @@
                   <line style:stroke={color[1]} x1={cx} y1={my - r} x2={cx + r} y2={my} />
                   <line style:stroke={color[2]} x1={cx - r} y1={my} x2={cx} y2={my + r} />
                   <line style:stroke={color[3]} x1={cx} y1={my + r} x2={cx + r} y2={my} />
+                {:else if glyph.shape === 'triangle'}
+                  <!-- Points toward the higher octaves: left edge the lowest line, right edge the next, base the highest. -->
+                  {@const apex = flip(glyph.ys[2], height)}
+                  {@const base = flip(glyph.ys[0], height)}
+                  {@const r = Math.min(Math.abs(base - apex) / Math.sqrt(3), (x1 - x0) / 2)}
+                  <line style:stroke={color[0]} x1={cx - r} y1={base} x2={cx} y2={apex} />
+                  <line style:stroke={color[1]} x1={cx} y1={apex} x2={cx + r} y2={base} />
+                  <line style:stroke={color[2]} x1={cx - r} y1={base} x2={cx + r} y2={base} />
                 {:else}
-                  <line style:stroke={color[0]} x1={x0} y1={top} x2={cx} y2={bottom} />
-                  <line style:stroke={color[1]} x1={cx} y1={bottom} x2={x1} y2={top} />
+                  <!-- A wedge pointing toward the lower octaves, the lower line on the left. -->
+                  {@const apex = flip(glyph.ys[0], height)}
+                  {@const open = flip(glyph.ys[1], height)}
+                  <line style:stroke={color[0]} x1={x0} y1={open} x2={cx} y2={apex} />
+                  <line style:stroke={color[1]} x1={cx} y1={apex} x2={x1} y2={open} />
                 {/if}
               </g>
             {/each}

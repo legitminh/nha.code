@@ -273,10 +273,10 @@ export type OctaveLine = { octave: number; from: number; to: number; y: number }
 
 /**
  * A simplified run of octave lines in one column ("Simplify octave line"): `octaves` are the
- * consecutive lines it replaces (four for a diamond, two for a V), with nothing between them,
- * lowest first; `ys` are their y's (from the origin side).
+ * consecutive lines it replaces (four for a diamond, three for a triangle, two for a wedge), with
+ * nothing between them, lowest first; `ys` are their y's (from the origin side).
  */
-export type OctaveGlyph = { column: number; shape: 'diamond' | 'v'; octaves: number[]; ys: number[] };
+export type OctaveGlyph = { column: number; shape: 'diamond' | 'triangle' | 'wedge'; octaves: number[]; ys: number[] };
 
 export type StackedStream = {
   /** Distance from the origin side of the stream to the near edge of each note's slot. */
@@ -284,7 +284,7 @@ export type StackedStream = {
   /** Height of each note's slot: the digit, plus room for its modifiers. */
   heights: Map<SheetNote, number>;
   lines: OctaveLine[];
-  /** With `simplify`, the diamonds and V's that replace runs of octave lines. */
+  /** With `simplify`, the diamonds, triangles and wedges that replace runs of octave lines. */
   glyphs: OctaveGlyph[];
   height: number;
 };
@@ -406,7 +406,8 @@ function stackPersistent(stream: StreamLayout, sizes: StackSizes, simplify: bool
 function finish(stream: StreamLayout, starts: number[], lineY: number[][], occupied: Set<number>[],
   tops: Map<SheetNote, number>, heights: Map<SheetNote, number>, height: number, simplify: boolean): StackedStream {
   // Simplify octave line: in each column, every run of lines past the origin with nothing
-  // between them becomes diamonds (four lines each) and then V's (two lines each), lowest first.
+  // between them is split greedily, lowest first: diamonds (four lines each) while four are left,
+  // then what remains becomes one triangle (three), wedge (two) or plain line (one).
   const glyphs: OctaveGlyph[] = [];
   const hidden = Array.from({ length: stream.frames }, () => new Set<number>());
   if (simplify) {
@@ -415,13 +416,13 @@ function finish(stream: StreamLayout, starts: number[], lineY: number[][], occup
       while (lineY[o]?.[c] !== undefined) {
         let end = o;
         while (lineY[end + 1]?.[c] !== undefined && !occupied[c].has(end)) end += 1;
-        let k = o;
-        for (const [shape, size] of [['diamond', 4], ['v', 2]] as const) {
-          for (; end - k + 1 >= size; k += size) {
-            const octaves = Array.from({ length: size }, (_, i) => k + i);
-            glyphs.push({ column: c, shape, octaves, ys: octaves.map((octave) => lineY[octave][c]) });
-            for (const octave of octaves) hidden[c].add(octave);
-          }
+        for (let k = o; k < end; ) {
+          const size = Math.min(4, end - k + 1);
+          const shape = (['wedge', 'triangle', 'diamond'] as const)[size - 2];
+          const octaves = Array.from({ length: size }, (_, i) => k + i);
+          glyphs.push({ column: c, shape, octaves, ys: octaves.map((octave) => lineY[octave][c]) });
+          for (const octave of octaves) hidden[c].add(octave);
+          k += size;
         }
         o = end + 1;
       }

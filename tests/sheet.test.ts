@@ -273,20 +273,33 @@ test('Für Elise: the pickup and the first ending are short, and the ending star
   assert.deepEqual(clicks.filter((c) => c.position.measure === 8).map((c) => c.kind), ['strong', 'weak']);
 });
 
-test('simplify octave line turns four lines in a row into a diamond, then two into a V', () => {
+test('simplify octave line splits runs greedily into diamonds, then a triangle, wedge or line', () => {
   const notes = [{ at: 0, len: 1, midi: 21 + 60 }, { at: 1, len: 1, midi: 21 + 12 }, { at: 1, len: 1, midi: 21 + 84 }];
   // Off by default: no glyphs, every line drawn.
   assert.deepEqual(stacked(notes).result.glyphs, []);
   const { measure } = stacked(notes);
   const result = stackStream(stream([measure]), { row: 10, mod: 5, gap: 1 }, true);
   // Column 0: a note in octave 5 (lines 1–5 together): a diamond for 1–4, line 5 stays.
-  // Column 1: a note in octave 1 sits after line 1, so line 1 stays; lines 2–7 make a diamond (2–5) and a V (6–7).
+  // Column 1: a note in octave 1 sits after line 1, so line 1 stays; lines 2–7 make a diamond (2–5) and a wedge (6–7).
   assert.deepEqual(result.glyphs.map((g) => [g.column, g.shape, g.octaves.join('')]),
-    [[0, 'diamond', '1234'], [1, 'diamond', '2345'], [1, 'v', '67']]);
+    [[0, 'diamond', '1234'], [1, 'diamond', '2345'], [1, 'wedge', '67']]);
   assert.deepEqual(result.glyphs[0].ys, [1.5, 2.5, 3.5, 4.5]);
   const drawn = (column: number) => result.lines.filter((l) => l.from <= column && column < l.to).map((l) => l.octave).sort();
   assert.deepEqual(drawn(0), [5]);
   assert.deepEqual(drawn(1), [1]);
+});
+
+test('simplify octave line: 3 is a triangle, 5 = 4+1, 6 = 4+2, 7 = 4+3', () => {
+  const notes = [3, 5, 6, 7].map((octave, at) => ({ at, len: 1, midi: 21 + 12 * octave }));
+  const result = stackStream(stream([stacked(notes).measure]), { row: 10, mod: 5, gap: 1 }, true);
+  assert.deepEqual(result.glyphs.map((g) => [g.column, g.shape, g.octaves.join('')]), [
+    [0, 'triangle', '123'],
+    [1, 'diamond', '1234'],
+    [2, 'diamond', '1234'], [2, 'wedge', '56'],
+    [3, 'diamond', '1234'], [3, 'triangle', '567']]);
+  const drawn = (column: number) => result.lines.filter((l) => l.from <= column && column < l.to).map((l) => l.octave);
+  assert.deepEqual(drawn(1), [5]);
+  assert.deepEqual([0, 2, 3].map(drawn), [[], [], []]);
 });
 
 test('transposed: a rolled chord gets no column of its own, and an unfolded stream is one system', async () => {
