@@ -362,9 +362,9 @@
 </script>
 
 <Keyflow options={{ storagePrefix: 'nhacode:', lockstep: false, keypathVisible: 'auto', themes: [
-  { name: 'light', name_to_color: { '--primary': '#000000', '--secondary': '#000000', '--tertiary': '#808080', '--background': '#ffffff' } },
-  { name: 'dark', name_to_color: { '--primary': '#ffffff', '--secondary': '#ffffff', '--tertiary': '#8c8c8c', '--background': '#000000' } },
-  { name: 'sepia', name_to_color: { '--primary': '#3b2f1e', '--secondary': '#3b2f1e', '--tertiary': '#9a8b73', '--background': '#f4ecd8' } },
+  { name: 'light', colorScheme: 'light', name_to_color: { '--primary': '#000000', '--secondary': '#000000', '--tertiary': '#808080', '--background': '#ffffff' } },
+  { name: 'dark', colorScheme: 'dark', name_to_color: { '--primary': '#ffffff', '--secondary': '#ffffff', '--tertiary': '#8c8c8c', '--background': '#000000' } },
+  { name: 'sepia', colorScheme: 'light', name_to_color: { '--primary': '#3b2f1e', '--secondary': '#3b2f1e', '--tertiary': '#9a8b73', '--background': '#f4ecd8' } },
 ] }}>
   <main class:transposed aria-label="Piano keyboard" aria-busy={status === 'loading'}
     data-audio-state={status} data-instrument={instrumentId} data-range={range}

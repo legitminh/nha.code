@@ -14,7 +14,7 @@
     "samples:fetch": "node scripts/fetch-piano.mjs && node scripts/fetch-instruments.mjs"
   },
   "dependencies": {
-    "@legitminh/keyflow": "file:vendor/legitminh-keyflow-0.25.0.tgz",
+    "@legitminh/keyflow": "file:vendor/legitminh-keyflow-0.27.0.tgz",
     "jspdf": "4.2.1",
     "svelte": "5.57.3",
     "svg2pdf.js": "2.8.1"
