@@ -266,6 +266,8 @@ export type StackSizes = {
   mod: number;
   /** Room taken by the origin line and by each octave line. */
   gap: number;
+  /** With simplify, room taken by each glyph or lone line: half a character (default row / 2). */
+  glyph?: number;
 };
 
 /** An octave line segment over columns [from, to) of the stream, centred at y (from the origin side). */
@@ -274,9 +276,36 @@ export type OctaveLine = { octave: number; from: number; to: number; y: number }
 /**
  * A simplified run of octave lines in one column ("Simplify octave line"): `octaves` are the
  * consecutive lines it replaces (four for a diamond, three for a triangle, two for a wedge), with
- * nothing between them, lowest first; `ys` are their y's (from the origin side).
+ * nothing between them, lowest first. It fills a slot `size` tall centred at `y` (from the origin side).
  */
-export type OctaveGlyph = { column: number; shape: 'diamond' | 'triangle' | 'wedge'; octaves: number[]; ys: number[] };
+export type OctaveGlyph = { column: number; shape: 'diamond' | 'triangle' | 'wedge'; octaves: number[]; y: number; size: number };
+
+/**
+ * Places a run of octave lines first..last (nothing between them) in `columns`, starting at y,
+ * and returns the y past it. Plain, each line takes `gap`. Simplified, the run splits greedily,
+ * lowest first, into diamonds (four lines) while four are left, then one triangle (three), wedge
+ * (two) or lone line (one); each takes the same slot, half a character.
+ */
+function placeRun(first: number, last: number, y: number, columns: number[], frames: number, sizes: StackSizes,
+  simplify: boolean, lineY: number[][], glyphs: OctaveGlyph[]): number {
+  const { gap } = sizes;
+  if (!simplify) {
+    for (let o = first; o <= last; o++, y += gap) for (const c of columns) (lineY[o] ??= [])[c] = y + gap / 2;
+    return y;
+  }
+  const size = sizes.glyph ?? sizes.row / 2;
+  for (let k = first; k <= last; y += size) {
+    const n = Math.min(4, last - k + 1);
+    if (n === 1) for (const c of columns) (lineY[k] ??= [])[c] = y + size / 2;
+    else {
+      const shape = (['wedge', 'triangle', 'diamond'] as const)[n - 2];
+      const octaves = Array.from({ length: n }, (_, i) => k + i);
+      for (const c of columns) if (c < frames) glyphs.push({ column: c, shape, octaves, y: y + size / 2, size });
+    }
+    k += n;
+  }
+  return y;
+}
 
 export type StackedStream = {
   /** Distance from the origin side of the stream to the near edge of each note's slot. */
@@ -330,23 +359,22 @@ function stackItems(stream: StreamLayout) {
 
 export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = false, persistent = false): StackedStream {
   if (persistent) return stackPersistent(stream, sizes, simplify);
-  const { row, mod, gap } = sizes;
+  const { gap } = sizes;
   const top = Array.from({ length: stream.frames }, () => gap);
+  const glyphs: OctaveGlyph[] = [];
   const count = Array.from({ length: stream.frames }, () => 0);
   const lineY: number[][] = [];
   const { starts, items } = stackItems(stream);
   const tops = new Map<SheetNote, number>();
   const heights = new Map<SheetNote, number>();
-  const occupied = Array.from({ length: stream.frames }, () => new Set<number>());
   for (const { notes, from, to } of items) {
     const note = notes[0];
-    for (let c = from; c < to; c++) occupied[c].add(note.octave);
     let level = 0;
     for (let c = from; c < to; c++) {
-      while (count[c] < note.octave) {
-        count[c] += 1;
-        (lineY[count[c]] ??= [])[c] = top[c] + gap / 2;
-        top[c] += gap;
+      // The lines this note passes in its column have nothing between them: one run.
+      if (count[c] < note.octave) {
+        top[c] = placeRun(count[c] + 1, note.octave, top[c], [c], stream.frames, sizes, simplify, lineY, glyphs);
+        count[c] = note.octave;
       }
       level = Math.max(level, top[c]);
     }
@@ -355,7 +383,7 @@ export function stackStream(stream: StreamLayout, sizes: StackSizes, simplify = 
     for (const each of notes) { tops.set(each, level); heights.set(each, height); }
     for (let c = from; c < to; c++) top[c] = level + height;
   }
-  return finish(stream, starts, lineY, occupied, tops, heights, Math.max(gap, ...top), simplify);
+  return finish(stream, starts, lineY, glyphs, tops, heights, Math.max(gap, ...top));
 }
 
 /** A note's slot height: its digit plus room for modifiers; a skip only its cross. */
@@ -384,50 +412,30 @@ function stackPersistent(stream: StreamLayout, sizes: StackSizes, simplify: bool
     for (let c = from; c < to; c++) band[c] = level + height;
   }
   // Bands from the origin out, each octave's line just before its band.
+  // Simplify runs lines together only past octaves the whole stream has nothing in.
+  const used = new Set(items.map((item) => item.notes[0].octave));
+  const columns = Array.from({ length: stream.frames + 1 }, (_, c) => c);
   const bandStart: number[] = [];
   const lineY: number[][] = [];
+  const glyphs: OctaveGlyph[] = [];
   let y = gap;
-  for (let octave = 0; octave <= highest; octave++) {
-    if (octave > 0) {
-      lineY[octave] = Array.from({ length: stream.frames + 1 }, () => y + gap / 2);
-      y += gap;
-    }
-    bandStart[octave] = y;
-    y += Math.max(0, ...local[octave]);
+  bandStart[0] = y;
+  y += Math.max(0, ...local[0]);
+  for (let octave = 1; octave <= highest; ) {
+    let end = octave;
+    while (end < highest && !used.has(end)) end += 1;
+    y = placeRun(octave, end, y, columns, stream.frames, sizes, simplify, lineY, glyphs);
+    for (let o = octave; o <= end; o++) bandStart[o] = y;
+    y += Math.max(0, ...local[end]);
+    octave = end + 1;
   }
   const tops = new Map([...within].map(([note, level]) => [note, bandStart[note.octave] + level]));
-  // Simplify treats a band as empty only when the whole stream has nothing in that octave.
-  const used = new Set(items.map((item) => item.notes[0].octave));
-  const occupied = Array.from({ length: stream.frames }, () => used);
-  return finish(stream, starts, lineY, occupied, tops, heights, y, simplify);
+  return finish(stream, starts, lineY, glyphs, tops, heights, y);
 }
 
-/** Octave lines (merged into runs, or simplified into glyphs) and the stream's result. */
-function finish(stream: StreamLayout, starts: number[], lineY: number[][], occupied: Set<number>[],
-  tops: Map<SheetNote, number>, heights: Map<SheetNote, number>, height: number, simplify: boolean): StackedStream {
-  // Simplify octave line: in each column, every run of lines past the origin with nothing
-  // between them is split greedily, lowest first: diamonds (four lines each) while four are left,
-  // then what remains becomes one triangle (three), wedge (two) or plain line (one).
-  const glyphs: OctaveGlyph[] = [];
-  const hidden = Array.from({ length: stream.frames }, () => new Set<number>());
-  if (simplify) {
-    for (let c = 0; c < stream.frames; c++) {
-      let o = 1;
-      while (lineY[o]?.[c] !== undefined) {
-        let end = o;
-        while (lineY[end + 1]?.[c] !== undefined && !occupied[c].has(end)) end += 1;
-        for (let k = o; k < end; ) {
-          const size = Math.min(4, end - k + 1);
-          const shape = (['wedge', 'triangle', 'diamond'] as const)[size - 2];
-          const octaves = Array.from({ length: size }, (_, i) => k + i);
-          glyphs.push({ column: c, shape, octaves, ys: octaves.map((octave) => lineY[octave][c]) });
-          for (const octave of octaves) hidden[c].add(octave);
-          k += size;
-        }
-        o = end + 1;
-      }
-    }
-  }
+/** Octave lines merged into runs, and the stream's result. */
+function finish(stream: StreamLayout, starts: number[], lineY: number[][], glyphs: OctaveGlyph[],
+  tops: Map<SheetNote, number>, heights: Map<SheetNote, number>, height: number): StackedStream {
   // Merge each octave's line into runs of equal height, broken at barlines.
   const lines: OctaveLine[] = [];
   const barline = new Set(starts);
@@ -435,7 +443,7 @@ function finish(stream: StreamLayout, starts: number[], lineY: number[][], occup
     if (!ys) return;
     let run: OctaveLine | undefined;
     for (let c = 0; c <= stream.frames; c++) {
-      const y = hidden[c]?.has(octave) ? undefined : ys[c];
+      const y = ys[c];
       if (run && (y === undefined || y !== run.y || barline.has(c))) { lines.push(run); run = undefined; }
       if (y === undefined) continue;
       if (run) run.to = c + 1;

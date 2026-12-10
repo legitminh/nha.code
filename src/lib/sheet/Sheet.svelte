@@ -31,7 +31,7 @@
     textDirection?: TextDirection;
     /** How repeated sections are shown; playback always follows them. */
     repeatMode?: RepeatMode;
-    /** Simplify octave line: in each column, runs of lines past the origin become diamonds (four), then a triangle (three), wedge (two) or line (one). */
+    /** Simplify octave line: in each column, runs of lines past the origin become diamonds (four), then a triangle (three), wedge (two) or line (one), each half a character tall. */
     simplifyOctaveLine?: boolean;
     /** Persistent octave lines: each octave keeps its band and line along the whole stream. */
     persistentLines?: boolean;
@@ -167,7 +167,7 @@
   // (transposed: half a box to the left or right of it).
   const MOD = $derived(transposed ? CELL : ROW / 2);
   /** Each column stacks outward from the origin line on its own (see stackStream). */
-  const stack = (stream: StreamLayout) => stackStream(stream, { row: P, mod: articulations ? MOD : 0, gap: GAP }, simplifyOctaveLine, persistentLines);
+  const stack = (stream: StreamLayout) => stackStream(stream, { row: P, mod: articulations ? MOD : 0, gap: GAP, glyph: ROW / 2 }, simplifyOctaveLine, persistentLines);
 
   /** Where a note's digit and its modifiers sit, after any inversion. */
   function place(stacked: StackedStream, note: SheetNote, height: number) {
@@ -364,37 +364,33 @@
                 x1={stream.x[line.from] * L + 1} x2={stream.x[line.to] * L - 1} y1={y} y2={y} />
             {/each}
             {#each stacked.glyphs as glyph}
-              <!-- Simplify octave line: a diamond for four lines, a triangle for three, a wedge for two. -->
+              <!-- Simplify octave line: each glyph fills a half-character slot; a diamond for four lines, a triangle for three, a wedge for two. -->
               {@const x0 = stream.x[glyph.column] * L + 1}
               {@const x1 = stream.x[glyph.column + 1] * L - 1}
               {@const cx = (x0 + x1) / 2}
-              {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
-              {@const top = Math.min(...ends)}
-              {@const bottom = Math.max(...ends)}
+              {@const h = glyph.size - GAP / 2}
+              {@const near = flip(glyph.y - h / 2, height)}
+              {@const far = flip(glyph.y + h / 2, height)}
               {@const color = glyph.octaves.map((octave) => octaveLineColor(octave))}
               <g class="octave-glyph" data-shape={glyph.shape} data-octaves={glyph.octaves.join(' ')} data-column={glyph.column} stroke-width={OCTAVE}>
                 {#if glyph.shape === 'diamond'}
                   <!-- A rotated square: as wide as it is tall (at most the column). -->
-                  {@const my = (top + bottom) / 2}
-                  {@const r = Math.min((bottom - top) / 2, (x1 - x0) / 2)}
+                  {@const my = (near + far) / 2}
+                  {@const r = Math.min(h / 2, (x1 - x0) / 2)}
                   <line style:stroke={color[0]} x1={cx - r} y1={my} x2={cx} y2={my - r} />
                   <line style:stroke={color[1]} x1={cx} y1={my - r} x2={cx + r} y2={my} />
                   <line style:stroke={color[2]} x1={cx - r} y1={my} x2={cx} y2={my + r} />
                   <line style:stroke={color[3]} x1={cx} y1={my + r} x2={cx + r} y2={my} />
                 {:else if glyph.shape === 'triangle'}
-                  <!-- Points toward the higher octaves: left edge the lowest line, right edge the next, base the highest. -->
-                  {@const apex = flip(glyph.ys[2], height)}
-                  {@const base = flip(glyph.ys[0], height)}
-                  {@const r = Math.min(Math.abs(base - apex) / Math.sqrt(3), (x1 - x0) / 2)}
-                  <line style:stroke={color[0]} x1={cx - r} y1={base} x2={cx} y2={apex} />
-                  <line style:stroke={color[1]} x1={cx} y1={apex} x2={cx + r} y2={base} />
-                  <line style:stroke={color[2]} x1={cx - r} y1={base} x2={cx + r} y2={base} />
+                  <!-- Points toward the lower octaves: left edge the lowest line, right edge the next, base the highest. -->
+                  {@const r = Math.min(h / Math.sqrt(3), (x1 - x0) / 2)}
+                  <line style:stroke={color[0]} x1={cx - r} y1={far} x2={cx} y2={near} />
+                  <line style:stroke={color[1]} x1={cx} y1={near} x2={cx + r} y2={far} />
+                  <line style:stroke={color[2]} x1={cx - r} y1={far} x2={cx + r} y2={far} />
                 {:else}
-                  <!-- A wedge pointing toward the lower octaves, the lower line on the left. -->
-                  {@const apex = flip(glyph.ys[0], height)}
-                  {@const open = flip(glyph.ys[1], height)}
-                  <line style:stroke={color[0]} x1={x0} y1={open} x2={cx} y2={apex} />
-                  <line style:stroke={color[1]} x1={cx} y1={apex} x2={x1} y2={open} />
+                  <!-- A wedge pointing toward the higher octaves, the lower line on the left. -->
+                  <line style:stroke={color[0]} x1={x0} y1={near} x2={cx} y2={far} />
+                  <line style:stroke={color[1]} x1={cx} y1={far} x2={x1} y2={near} />
                 {/if}
               </g>
             {/each}

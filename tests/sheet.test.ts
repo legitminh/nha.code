@@ -283,7 +283,9 @@ test('simplify octave line splits runs greedily into diamonds, then a triangle, 
   // Column 1: a note in octave 1 sits after line 1, so line 1 stays; lines 2–7 make a diamond (2–5) and a wedge (6–7).
   assert.deepEqual(result.glyphs.map((g) => [g.column, g.shape, g.octaves.join('')]),
     [[0, 'diamond', '1234'], [1, 'diamond', '2345'], [1, 'wedge', '67']]);
-  assert.deepEqual(result.glyphs[0].ys, [1.5, 2.5, 3.5, 4.5]);
+  // Each glyph and each lone line in a simplified run takes half a character (row / 2 = 5) past the origin's gap.
+  assert.deepEqual([result.glyphs[0].y, result.glyphs[0].size], [1 + 2.5, 5]);
+  assert.equal(result.lines.find((l) => l.octave === 5 && l.from === 0)!.y, 1 + 5 + 2.5);
   const drawn = (column: number) => result.lines.filter((l) => l.from <= column && column < l.to).map((l) => l.octave).sort();
   assert.deepEqual(drawn(0), [5]);
   assert.deepEqual(drawn(1), [1]);

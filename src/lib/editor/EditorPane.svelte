@@ -359,7 +359,7 @@
       found = { system: s, hand: handName, measure, from, to, note: note! };
     });
     const stackedHands = systems.map((system) => (inverted ? [...system.hands].reverse() : system.hands).map(({ hand, stream }) => ({
-      hand, stream, stacked: stackStream(stream, { row: P, mod: 0, gap: GAP }, simplifyOctaveLine, persistentLines),
+      hand, stream, stacked: stackStream(stream, { row: P, mod: 0, gap: GAP, glyph: ROW / 2 }, simplifyOctaveLine, persistentLines),
     })));
     // Transposed, markings wrap to what the streams leave of the width (see the sheet).
     const across = stackedHands[0]?.reduce((sum, { stacked }) => sum + stacked.height + ROW / 4, 0) ?? 0;
@@ -580,32 +580,29 @@
                   {@const x0 = stream.x[glyph.column] * L + 1}
                   {@const x1 = stream.x[glyph.column + 1] * L - 1}
                   {@const cx = (x0 + x1) / 2}
-                  {@const ends = [flip(glyph.ys[0], height), flip(glyph.ys.at(-1)!, height)]}
-                  {@const gt = Math.min(...ends)}
-                  {@const gb = Math.max(...ends)}
+                  {@const h = glyph.size - GAP / 2}
+                  {@const near = flip(glyph.y - h / 2, height)}
+                  {@const far = flip(glyph.y + h / 2, height)}
                   {@const color = glyph.octaves.map((octave) => octaveLineColor(octave))}
-                  <g class="octave-glyph" data-shape={glyph.shape} stroke-width={OCTAVE}>
+                  <g class="octave-glyph" data-shape={glyph.shape} data-octaves={glyph.octaves.join(' ')} data-column={glyph.column} stroke-width={OCTAVE}>
                     {#if glyph.shape === 'diamond'}
-                      {@const my = (gt + gb) / 2}
-                      {@const r = Math.min((gb - gt) / 2, (x1 - x0) / 2)}
+                      <!-- A rotated square: as wide as it is tall (at most the column). -->
+                      {@const my = (near + far) / 2}
+                      {@const r = Math.min(h / 2, (x1 - x0) / 2)}
                       <line style:stroke={color[0]} x1={cx - r} y1={my} x2={cx} y2={my - r} />
                       <line style:stroke={color[1]} x1={cx} y1={my - r} x2={cx + r} y2={my} />
                       <line style:stroke={color[2]} x1={cx - r} y1={my} x2={cx} y2={my + r} />
                       <line style:stroke={color[3]} x1={cx} y1={my + r} x2={cx + r} y2={my} />
                     {:else if glyph.shape === 'triangle'}
-                      <!-- Points toward the higher octaves: left edge the lowest line, right edge the next, base the highest. -->
-                      {@const apex = flip(glyph.ys[2], height)}
-                      {@const base = flip(glyph.ys[0], height)}
-                      {@const r = Math.min(Math.abs(base - apex) / Math.sqrt(3), (x1 - x0) / 2)}
-                      <line style:stroke={color[0]} x1={cx - r} y1={base} x2={cx} y2={apex} />
-                      <line style:stroke={color[1]} x1={cx} y1={apex} x2={cx + r} y2={base} />
-                      <line style:stroke={color[2]} x1={cx - r} y1={base} x2={cx + r} y2={base} />
+                      <!-- Points toward the lower octaves: left edge the lowest line, right edge the next, base the highest. -->
+                      {@const r = Math.min(h / Math.sqrt(3), (x1 - x0) / 2)}
+                      <line style:stroke={color[0]} x1={cx - r} y1={far} x2={cx} y2={near} />
+                      <line style:stroke={color[1]} x1={cx} y1={near} x2={cx + r} y2={far} />
+                      <line style:stroke={color[2]} x1={cx - r} y1={far} x2={cx + r} y2={far} />
                     {:else}
-                      <!-- A wedge pointing toward the lower octaves, the lower line on the left. -->
-                      {@const apex = flip(glyph.ys[0], height)}
-                      {@const open = flip(glyph.ys[1], height)}
-                      <line style:stroke={color[0]} x1={x0} y1={open} x2={cx} y2={apex} />
-                      <line style:stroke={color[1]} x1={cx} y1={apex} x2={x1} y2={open} />
+                      <!-- A wedge pointing toward the higher octaves, the lower line on the left. -->
+                      <line style:stroke={color[0]} x1={x0} y1={near} x2={cx} y2={far} />
+                      <line style:stroke={color[1]} x1={cx} y1={far} x2={x1} y2={near} />
                     {/if}
                   </g>
                 {/each}
