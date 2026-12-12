@@ -5,7 +5,7 @@ Vite and Keyflow's `KeyboardDisplay` / `KeyboardKeyDisplay` components.
 Every column repeats hexadecimal labels **0–b**. Press and hold with a mouse,
 glide across keys, or use multiple touch contacts for chords.
 
-**Play:** https://legitminh.github.io/nhacode/
+**Play:** https://legitminh.com/nha.code/
 
 ```sh
 npm ci
@@ -616,7 +616,7 @@ not emulate physical iOS headphone routing; that still requires an iPhone/iPad.
 
 ## Deployment
 
-GitHub Pages publishes the site at https://legitminh.github.io/nhacode/.
+GitHub Pages publishes the site at https://legitminh.com/nha.code/.
 `.github/workflows/pages.yml` runs type checks, note-mapping tests, browser tests
 and a production build on pull requests and pushes to `main`. Successful pushes
 to `main` deploy automatically; the workflow can also be run manually from Actions.
@@ -628,7 +628,7 @@ Keyflow and nha.code.editor archives (`vendor/`) and samples. To take a new vers
 `npm install ./vendor/legitminh-nha.code.editor-<version>.tgz` here. No deployment secret is required. Repository
 Settings → Pages must use **GitHub Actions** as its source.
 
-`BASE_PATH=/nhacode/ npm run build` sets the production asset prefix. Local
+`BASE_PATH=/nha.code/ npm run build` sets the production asset prefix. Local
 development uses `/` by default. To run the browser suite against a deployed
 site or a production preview, set `PLAYWRIGHT_BASE_URL` to its full URL, including
 the trailing slash; the tests will use that site without starting a dev server.
