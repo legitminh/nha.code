@@ -8,7 +8,8 @@
   import ViewToggle from './lib/ViewToggle.svelte';
   import Sheet from './lib/sheet/Sheet.svelte';
   import { HOLD_SYMBOLS, type HoldSymbol } from './lib/sheet/Hold.svelte';
-  import EditorPane from './lib/editor/EditorPane.svelte';
+  import type EditorPane from './lib/editor/EditorPane.svelte';
+  import { loadEditor } from './lib/editor/load';
   import SongMenu from './lib/sheet/SongMenu.svelte';
   import PlayButton from './lib/sheet/PlayButton.svelte';
   import { Player } from './lib/sheet/player.svelte';
@@ -54,6 +55,8 @@
   let toolbar = $state<'app' | 'pane'>('app');
   let active = $state<Pane | undefined>();
   let editorTools = $state<HTMLElement>();
+  // The editor loads when it is first shown; its tools may have been entered meanwhile.
+  $effect(() => { if (editorPane) untrack(() => { if (toolbar === 'pane' && active === 'editor') editorPane?.focus(); }); });
   const shown = (pane: Pane) => (pane === 'sheet' ? showSheet : showEditor);
 
   function enter(pane: Pane) {
@@ -142,7 +145,7 @@
 
   async function press(source: string, note: PianoNote) {
     if (settingsOpen || held.has(source)) return;
-      // Holding a key plays live from the cursor (see LiveEngine): it is written on release.
+    // Holding a key plays live from the cursor: the engine writes it on release.
     if (showEditor && editorPane?.writing()) editorPane.liveOn(note.midi);
     held = new Map(held).set(source, note);
     try {
@@ -236,17 +239,6 @@
       const other: Pane = view === 'sheet' ? 'editor' : 'sheet';
       active = shown(other) ? other : undefined;
     }
-  }
-
-  /** The editor sounds each note it writes, briefly, with the keyboard's instrument. */
-  let previewTimer: ReturnType<typeof setTimeout> | undefined;
-  function previewNote(midi: number) {
-    void engine.unlock().then(() => {
-      clearTimeout(previewTimer);
-      engine.noteOff('editor:preview');
-      engine.noteOn('editor:preview', midi);
-      previewTimer = setTimeout(() => engine.noteOff('editor:preview'), 300);
-    }).catch(() => {});
   }
 
   function setTransposed(value: boolean) {
@@ -414,6 +406,9 @@
               print {camera} {onlayout} />
           {/snippet}
         </ExportMenu>
+      {:else if !editorPane}
+        <!-- The editor is still loading: its own way back is not here yet. -->
+        <div class="pane-exit"><StaticButton keys="escape" on_close={exitPane}>◂ editor</StaticButton></div>
       {/if}
       <!-- The editor's tools live here (moved in by the editor, which keeps their keys in its input frame). -->
       <div class="editor-tools" bind:this={editorTools} hidden={!(toolbar === 'pane' && active === 'editor')}></div>
@@ -437,10 +432,14 @@
       {#if showEditor}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="editor-view" onpointerenter={(event) => { if (event.pointerType === 'mouse') hover('editor'); }}>
-          <EditorPane bind:this={editorPane} {lineWidths} {inverted} transposed={sheetTransposed} {fold} {textDirection} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
+          {#await loadEditor() then Editor}
+            <Editor bind:this={editorPane} {lineWidths} {inverted} transposed={sheetTransposed} {fold} {textDirection} {simplifyOctaveLine} {persistentLines} {holdSymbol} disabled={settingsOpen}
           toolsTarget={editorTools} onactivate={() => enter('editor')} onleave={editorLeft}
-          instrument={instruments.find((item) => item.id === playbackInstrumentId) ?? instruments[0]}
-          onpreview={previewNote} /></div>
+          instrumentId={playbackInstrumentId} />
+          {:catch}
+            <p class="editor-failed" role="alert">the editor could not load. reload the page to try again.</p>
+          {/await}
+        </div>
       {/if}
       {#if showSheet}
         <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -38,7 +38,7 @@ jobs:
       - name: Check Svelte and TypeScript
         run: npm run check
 
-      - name: Test note mapping
+      - name: Test notes, songs and the editor engine
         run: npm test
 
       - name: Install browser

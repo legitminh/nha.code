@@ -1,3 +1,4 @@
+import { requestPlaybackSession } from './session';
 import type { Instrument, InstrumentDefinition, Voice } from './types';
 
 export class AudioEngine {
@@ -15,16 +16,7 @@ export class AudioEngine {
   constructor(private definition: InstrumentDefinition) {}
 
   private requestPlaybackSession() {
-    // Web Audio otherwise defaults to an ambient session on iOS. Request the
-    // music playback category so this app activates the selected output route.
-    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-    if (!session) return;
-    try {
-      this.previousSessionType ??= session.type;
-      if (session.type !== 'playback') session.type = 'playback';
-    } catch {
-      // Browsers with partial Audio Session implementations can still use Web Audio.
-    }
+    this.previousSessionType ??= requestPlaybackSession();
   }
 
   prepare(): Promise<void> {

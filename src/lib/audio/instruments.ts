@@ -1,29 +1,17 @@
+import { editorConfig, samplePitches } from '../../../editor.config';
 import { SampledInstrument } from './sampled-instrument';
 import type { InstrumentDefinition } from './types';
 
-// Add another sampled bank or a synthesis implementation here; the grid and
-// engine don't depend on how an instrument produces its sound.
-export const instruments: readonly InstrumentDefinition[] = [
-  {
-    id: 'grand-piano',
-    name: 'Grand piano',
-    create: () => new SampledInstrument('grand-piano', 'Grand piano',
-      Array.from({ length: 88 }, (_, index) => ({
-        midi: 21 + index,
-        url: `${import.meta.env.BASE_URL}audio/piano/${21 + index}.mp3`,
-      })),
-    ),
-  },
-  ...['violin', 'cello', 'flute'].map((id) => ({
-    id,
-    name: id[0].toUpperCase() + id.slice(1),
-    create: () => new SampledInstrument(id, id,
-      // A sample every three semitones; intermediate notes are pitch shifted.
-      Array.from({ length: 30 }, (_, index) => ({
-        midi: 21 + index * 3,
-        url: `${import.meta.env.BASE_URL}audio/${id}/${21 + index * 3}.mp3`,
-      })),
-      { sustain: true },
-    ),
-  })),
-];
+/**
+ * The app's instruments (editor.config.ts) for the keyboard and the sheet, which play them
+ * directly; the editor plays them through its engine.
+ */
+export const instruments: readonly InstrumentDefinition[] = editorConfig.instruments.map((bank) => ({
+  id: bank.id,
+  name: bank.name,
+  create: () => new SampledInstrument(bank.id, bank.name,
+    // Pitches between samples are shifted from the nearest.
+    samplePitches(bank).map((midi) => ({ midi, url: `${import.meta.env.BASE_URL}audio/${bank.folder}/${midi}.mp3` })),
+    { sustain: bank.sustain },
+  ),
+}));

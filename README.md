@@ -296,7 +296,15 @@ by 0.65 to ♩=65.
 
 ### Editor screen
 
-The **editor** view (views → W) is a fully keyboard-driven editor of nha.code notation. It draws
+The **editor** view (views → W) edits a project in one of two editors, picked from the first tool
+(**q**): **nha.code**, described first, or **piano-roll** ([below](#piano-roll)). Both work on the same
+notes and share one undo history (**u** undoes, **r** redoes), so changing over converts nothing.
+Everything that is not drawing or input is done by a separate engine,
+[nha.code.editor](https://github.com/legitminh/nha.code.editor) (Rust, run as WebAssembly, loaded when the
+editor is first shown). `editor.config.ts` says what nhacode makes of it: the editors, the
+instruments, the piano roll's grids and zoom, and limits.
+
+**nha.code** is a fully keyboard-driven editor of nha.code notation. It draws
 like the sheet would export (it follows **Sheet pane → Order**, line widths and **Simplify octave
 line**). Its tools, with its status line, show on the app toolbar while it is the active pane
 (**editor ▸**, W, or click it); the note keys 0–b, typed straight into the sheet, have no buttons.
@@ -375,9 +383,8 @@ there), where new notes go.
   replaces it; Enter applies it (even the same number). They take fractions like 4/3 too.
 - **Octave invariant**: a higher line always sounds higher: a note that would break that moves by
   octaves (3 written over 3 becomes the next octave's 3).
-- **Live playing**: holding keys on the keyboard pane plays live from the cursor. The live engine
-  (`src/lib/editor/live.ts`, standalone: it takes key events in time and a clock that turns seconds
-  into cells) guesses what is being played: every note starts and ends at the nearest cell (at least
+- **Live playing**: holding keys on the keyboard pane plays live from the cursor. The engine
+  guesses what is being played: every note starts and ends at the nearest cell (at least
   one cell), keys played together stack on lines like a chord. Its cells are steps of the duration
   (1 over its denominator: quarters at 1/4) from the cursor, at each measure's f. While keys are down the guess is drawn on the sheet, cells time has passed
   filled in and the rest as a half-opaque outline, with a line at the head (how long the keys have
@@ -392,8 +399,8 @@ there), where new notes go.
 
 Everything else:
 
-- **p** (▶, ■ while playing) plays the project (with Settings → Sheet pane's playback instrument; there is no
-  metronome in the editor) and **p** again stops it. Play starts at the cursor by default and
+- **p** (▶, ■ while playing) plays the project, each stream with its instrument (there is no
+  metronome in the editor), and **p** again stops it. Play starts at the cursor by default and
   never moves it: a highlight follows the music, and stopping (or any key that edits or moves)
   puts the highlight back on the cursor, so **p** plays from there again.
 - **y** opens the **play** menu (just before ▶): start from the cursor or the beginning, and the speed. Both
@@ -425,6 +432,15 @@ Everything else:
   - **current**: the stream or folder the tools act on.
   - **stream**: the list of folders and streams, indented. Picking a stream moves the cursor
     into it, to edit it (a hidden one shows again). Picking a folder makes it current.
+  - **instrument** is what the stream plays with: one of the app's, one of the project's own, or
+    the default (Settings → Sheet pane's playback instrument).
+  - **add samples** makes an instrument of your own from a
+    [sample pack](https://github.com/legitminh/nha.code.editor/blob/main/docs/sample-packs.md) (`.zip` with a
+    `pack.json`) or one recording (WAV, MP3, FLAC, Ogg; its pitch is read from a name like
+    `bell-A4.wav`), and gives it to the current stream. From a **file**, the samples are kept in the project.
+    From an **address**, they stay there and the project keeps the address; the site must allow
+    other sites to read it. A project you open that names samples at other addresses
+    loads none of them until you press **load samples from …**.
   - **rename**, then **move up** / **move down** among the items of its folder (the order
     shown in the editor).
   - **en-folder** puts it into a new folder in its place; **de-folder** takes it out of its
@@ -439,18 +455,41 @@ Everything else:
   - The speaker (🔈, 🔇 when muted) mutes it in playback, and the **volume** slider scales its
     playback as a fraction of the instrument's output. A folder's mute and volume apply to
     everything in it (volumes multiply).
-- **e** opens the project menu: new project, import and export JSON. Export saves the
-  project in the song format below, with each note's line.
-  **import** takes a project or song JSON, or a score as **MIDI** (`.mid`), **MusicXML**
-  (`.musicxml`/`.xml`) or compressed MusicXML (`.mxl`); the format comes from the file's content.
-  Scores are converted in the browser (`src/lib/import`) exactly as `scripts/song_import.py`
-  converts them for the song library (with its default options: the MIDI grid and hands are
-  chosen automatically, split at middle C when the file has one track), then stacked into lines.
+- **e** opens the **project** menu:
+  - **open / import** takes a project (`.nha`), song JSON, or a score as **MIDI**, **MusicXML**
+    or compressed MusicXML (`.mxl`); the kind comes from the file's content. Scores are converted as
+    `scripts/song_import.py` converts them for the song library (with its default options). Undo
+    brings the project before back.
+  - **save project (.nha)** keeps everything, attached samples included
+    ([format](https://github.com/legitminh/nha.code.editor/blob/main/docs/project-format.md)).
+  - **export midi**, **musicxml**, **audio (wav)** (every stream with its instrument, brought to full
+    loudness), and **json (notes only)**: the [song format](#song-format) without instruments,
+    samples or effects.
+- The open project is kept in the browser: in localStorage, or IndexedDB when it is too large for
+  that, with attached samples in IndexedDB. Projects kept by older versions still open.
+- The engine also plays effects (a stream's `effects` in a project file); there are no controls for them yet.
+
+#### Piano roll
+
+Time runs right and pitch runs up, whatever the sheet's order and transpose settings. Rows are
+labeled with their digit and octave and notes colored by octave, as everywhere. The current stream
+is solid, the other shown streams faint; pressing a faint note goes to its stream.
+
+- **Click** an empty place to add a note of the duration (**w**/**d**). Past the last measure, that adds one.
+- **Drag** a note to move it (with everything selected), or its end to change its length. Drag over
+  an empty place to select what the box touches; **shift** adds to the selection. A finger on an
+  empty place scrolls instead.
+- **snap** (**n**) is the grid notes land on, in parts of a measure, or off. **-** and **=** zoom.
+- With notes selected, the arrows move them by a grid step or a semitone, **j**/**k** by an octave,
+  **h**/**l** shorten and lengthen them, **backspace** deletes, **c**/**x** copy and cut, and **t** has
+  quantizing, loudness and moving to the current stream. **a** selects the whole stream.
+- The **ruler** puts the cursor where playing starts and **v** pastes. With nothing selected,
+  **Left**/**Right** move it too.
 
 ### Song format
 
-Songs (`src/songs/*.json`) and editor projects share one measure-centric JSON format,
-version 2. Each measure has `resolution` (cells in a full measure), optional `cells` (a shorter
+Songs (`src/songs/*.json`) are in a simplified format for pure notes: no instruments, samples or
+effects, which need a project file (`.nha`). It is measure-centric JSON, version 2. Each measure has `resolution` (cells in a full measure), optional `cells` (a shorter
 measure: a pickup or a cut first ending), optional `f` (measures per second from there on) and
 `rates` (f changes inside the measure), and `notes` with `at` and `len` in cells, `midi`, and
 optional `hand`, `stream`, `tied`, `grace`, `art` and `level` (the editor's line). A note of an
@@ -584,7 +623,9 @@ to `main` deploy automatically; the workflow can also be run manually from Actio
 Only the deployment job has permission to publish. Pull requests never deploy.
 
 The workflow uses Node 24, `npm ci` with the committed lockfile, and the bundled
-Keyflow archive and piano samples. No deployment secret is required. Repository
+Keyflow and nha.code.editor archives (`vendor/`) and samples. To take a new version of the engine, run
+`npm pack --pack-destination ../nhacode/vendor` in its folder, then
+`npm install ./vendor/legitminh-nha.code.editor-<version>.tgz` here. No deployment secret is required. Repository
 Settings → Pages must use **GitHub Actions** as its source.
 
 `BASE_PATH=/nhacode/ npm run build` sets the production asset prefix. Local
