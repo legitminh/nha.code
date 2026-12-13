@@ -39,8 +39,8 @@ export const editorConfig = {
   ] as Bank[],
 
   pianoRoll: {
-    /** Grid lines to a measure; 0 is no grid. */
-    snaps: [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64],
+    /** The grids to quantize to: lines to a measure. */
+    snaps: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64],
     defaultSnap: 16,
     /** A measure's width, in min-box units. */
     zoom: { min: 2, max: 64, initial: 12, step: 1.5 },

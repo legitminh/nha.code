@@ -164,22 +164,24 @@
 
   onMount(() => () => { frame.deactivate(); cancelAnimationFrame(frameRequest); project.dispose(); });
 
-  // ── nha.code commands ────────────────────────────────────────────────────
+  // ── Commands of the keys ────────────────────────────────────────────────────
   /** A note key: replaces the selected note, or writes a new one (or sets the octave after o), and sounds it. */
   function write(value: number) {
     let pitch: number | undefined;
     const { stream } = editor.cursor;
-    run(() => { pitch = editor.digit(value); });
+    if (kind === 'piano-roll') { if (!disabled) pitch = roll.type(value); }
+    else run(() => { pitch = editor.digit(value); });
     if (pitch !== undefined) void player.preview(stream, pitch).catch(() => {});
   }
   /**
    * Enter: the next timeframe, unless a focused control (a piano key, a button) takes the Enter
-   * itself. A closed field (status line, octave, duration) keeps the focus once applied: Enter is the editor's.
+   * itself. A closed field (status line, octave, duration) or menu keeps the focus once used: Enter is the editor's.
    */
   function next() {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && !active.closest('.editor-info, .hex-field') && active.closest('button, input, textarea, select, [role="button"]')) return;
-    run(() => editor.next());
+    if (active instanceof HTMLElement && !active.closest('.editor-info, .hex-field, .editor-header .subkeyframe-trigger') && active.closest('button, input, textarea, select, [role="button"]')) return;
+    if (kind === 'piano-roll') { if (!disabled) roll.next(); }
+    else run(() => editor.next());
   }
   // Up and Down go to the next higher or lower note (then on into the next or previous frame).
   // Transposed, time runs down: Up and Down step frames, and Left and Right step notes
@@ -193,6 +195,9 @@
   const step = (way: keyof typeof steps) => { if (kind === 'piano-roll') { if (!disabled) steps[way](); } else run(steps[way]); };
   const octave = (by: number) => (kind === 'piano-roll' ? roll.octave(by) : run(() => editor.shiftOctave(by)));
   const width = (by: number) => (kind === 'piano-roll' ? roll.stretch(by) : run(() => editor.shiftWidth(by)));
+
+  const setOctave = (value: number) => (kind === 'piano-roll' ? roll.setOctave(value) : run(() => editor.setOctave(value)));
+  const setDuration = (num: number, den: number) => (kind === 'piano-roll' ? roll.setDuration(num, den) : run(() => editor.setDuration(num, den)));
 
   let fileInput = $state<HTMLInputElement>();
   let lineBox = $state<{ enter: () => Promise<void> }>();
@@ -221,7 +226,6 @@
     if (kind !== 'piano-roll' || !status.selected) return undefined;
     return editor.roll.view(0, editor.state.length).find((note) => note.selected)?.vel;
   });
-  const snapName = (snap: number) => (snap ? `1/${snap}` : 'off');
   const DIGITS = Array.from({ length: 12 }, (_, d) => d);
 </script>
 
@@ -244,14 +248,14 @@
           {#snippet triggerContent()}{editorConfig.editors.find(({ id }) => id === kind)?.name} ▾{/snippet}
         </SubKeyframe>
       </div>
+      <!-- The note keys 0–b are typed straight into the notes, so they have no toolbar buttons;
+           their bindings stay (hidden), with the other tools shown as buttons. -->
+      <div class="editor-typed" hidden>
+        {#each DIGITS as d}
+          <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
+        {/each}
+      </div>
       {#if kind === 'nha.code'}
-        <!-- The note keys 0–b are typed straight into the sheet, so they have no toolbar buttons;
-             their bindings stay (hidden), with the other tools shown as buttons. -->
-        <div class="editor-typed" hidden>
-          {#each DIGITS as d}
-            <StaticInteractable keys={d.toString(16)} on_close={() => write(d)}>{d.toString(16)}</StaticInteractable>
-          {/each}
-        </div>
         <div class="editor-group">
           <StaticButton keys="i" on_close={() => run(() => editor.insertPrefix())}>insert{status.pendingInsert ? '…' : ''}</StaticButton>
           <StaticButton keys="enter" on_close={next}>next</StaticButton>
@@ -260,8 +264,9 @@
         </div>
       {:else}
         <div class="editor-group" aria-label="Selection">
-          <StaticButton keys="a" on_close={() => roll.selectAll()}>select all</StaticButton>
-          <StaticButton keys="backspace" on_close={() => roll.delete()}>delete</StaticButton>
+          <StaticButton keys="enter" on_close={next}>next</StaticButton>
+          <StaticButton keys="backspace" on_close={() => { if (!disabled) roll.backspace(); }}>delete</StaticButton>
+          <StaticButton keys="i" on_close={() => roll.selectAll()}>select all</StaticButton>
           <StaticButton keys="c" on_close={() => roll.copy()}>copy</StaticButton>
           <StaticButton keys="x" on_close={() => roll.copy(true)}>cut</StaticButton>
           <StaticButton keys="v" on_close={() => roll.paste()}>paste</StaticButton>
@@ -269,7 +274,7 @@
             {#snippet children(menu)}
               {@const act = (command: () => void) => () => { command(); menu.exit(); }}
               <span>{status.selected} selected</span>
-              <Button on_close={act(() => roll.quantize(false))}>quantize starts to {snapName(roll.snap || 64)}</Button>
+              <Button on_close={act(() => roll.quantize(false))}>quantize starts to 1/{roll.grid}</Button>
               <Button on_close={act(() => roll.quantize(true))}>quantize starts and ends</Button>
               <Button on_close={act(() => roll.toStream())}>move to stream {status.stream}</Button>
               <div class="roll-velocity">
@@ -281,9 +286,10 @@
           </SubKeyframe>
         </div>
         <div class="editor-group" aria-label="Grid">
-          <SubKeyframe label="snap" enterTrigger="n" class="toolbar-menu roll-snap" items={editorConfig.pianoRoll.snaps.map((snap) => (
-            { id: `snap:${snap}`, label: `${snapName(snap)}${snap === roll.snap ? ' ✓' : ''}`, on_select: () => roll.setSnap(snap) }))}>
-            {#snippet triggerContent()}snap {snapName(roll.snap)}{/snippet}
+          <StaticButton keys="z" on_close={() => roll.setQuantized(!roll.quantized)}>quantize {roll.quantized ? 'on' : 'off'}</StaticButton>
+          <SubKeyframe label="grid" enterTrigger="n" class="toolbar-menu roll-snap" items={editorConfig.pianoRoll.snaps.map((grid) => (
+            { id: `grid:${grid}`, label: `1/${grid}${grid === roll.grid ? ' ✓' : ''}`, on_select: () => roll.setGrid(grid) }))}>
+            {#snippet triggerContent()}grid 1/{roll.grid}{/snippet}
           </SubKeyframe>
           <StaticButton keys="-" on_close={() => roll.zoomBy(-1)}>zoom out</StaticButton>
           <StaticButton keys="=" on_close={() => roll.zoomBy(1)}>zoom in</StaticButton>
@@ -293,12 +299,10 @@
            note (piano-roll: notes) an octave instead; h and l also set its duration. -->
       <div class="editor-group" aria-label="Octave">
         <StaticButton keys="j" on_close={() => octave(-1)}>lower</StaticButton>
-        {#if kind === 'nha.code'}
-          <span class="editor-octave" data-field="octave" data-value={status.octave} style:color={octaveLineColor(status.octave)}>
-            <HexField label="octave" value={status.octave} min={MIN_OCTAVE} max={MAX_OCTAVE} enterTrigger="o"
-              onchange={(value) => run(() => editor.setOctave(value))} />
-          </span>
-        {/if}
+        <span class="editor-octave" data-field="octave" data-value={status.octave} style:color={octaveLineColor(status.octave)}>
+          <HexField label="octave" value={status.octave} min={MIN_OCTAVE} max={MAX_OCTAVE} enterTrigger="o"
+            onchange={setOctave} />
+        </span>
         <StaticButton keys="k" on_close={() => octave(1)}>higher</StaticButton>
       </div>
       <!-- Duration in measures: w sets the numerator, d the denominator (both typed in base 16). -->
@@ -306,9 +310,9 @@
         <StaticButton keys="h" on_close={() => width(-1)}>shorter</StaticButton>
         <span class="editor-duration" data-field="duration" data-value={`${status.num}/${status.den}`}>
           <HexField label="duration numerator" value={status.num} min={1} max={16 * status.den} enterTrigger="w"
-            onchange={(value) => run(() => editor.setDuration(value, status.den))} />/<HexField
+            onchange={(value) => setDuration(value, status.den)} />/<HexField
             label="duration denominator" value={status.den} min={1} max={96} enterTrigger="d"
-            onchange={(value) => run(() => editor.setDuration(status.num, value))} />
+            onchange={(value) => setDuration(status.num, value)} />
         </span>
         <StaticButton keys="l" on_close={() => width(1)}>longer</StaticButton>
       </div>

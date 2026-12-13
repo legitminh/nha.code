@@ -79,13 +79,71 @@ test('dragging moves, stretches and box-selects notes; each drag is one step to 
   // Its end makes it longer.
   await drag(page, at(.748, 77), at(.87, 77));
   expect(await notes(page)).toEqual(['0+0.25@72', '0.5+0.375@77']);
-  // A box selects what it touches; the keys move all of it.
+  // With shift, a box selects what it touches; the keys move all of it.
+  await page.keyboard.down('Shift');
+  await click(page, at(.95, 80));
+  await expect(page.locator('.roll-note.selected')).toHaveCount(0);
   await drag(page, at(.95, 80), at(.1, 70));
+  await page.keyboard.up('Shift');
   await expect(page.locator('.roll-note.selected')).toHaveCount(2);
   await type(page, 'ArrowUp', 'ArrowRight', 'j');
   expect(await notes(page)).toEqual(['0.0625+0.25@61', '0.5625+0.375@66']);
   await type(page, 'u', 'u', 'u', 'u', 'u');
   expect(await notes(page)).toEqual(['0+0.25@72', '0.25+0.25@74']);
+});
+
+test('pressing an empty place begins a note and lifting ends it, on the grid unless quantize is off', async ({ page }) => {
+  await open(page);
+  const at = await plot(page);
+  await drag(page, at(.26, 72), at(.62, 74));  // the pitch is where it began
+  expect(await notes(page)).toEqual(['0.25+0.375@72']);
+  await drag(page, at(.51, 80), at(.13, 80));  // backwards
+  expect(await notes(page)).toEqual(['0.125+0.375@80', '0.25+0.375@72']);
+  await type(page, 'u', 'u');
+  expect(await notes(page)).toEqual([]);
+  await type(page, 'z');
+  await expect(page.locator('.roll')).toHaveAttribute('data-snap', '0');
+  await drag(page, at(.283, 72), at(.594, 72));
+  const read = async () => page.locator('.roll-note').evaluate((el) => [Number((el as SVGElement).dataset.at), Number((el as SVGElement).dataset.length)]);
+  let [start, length] = await read();
+  expect(Math.abs(start - .283)).toBeLessThan(.006);
+  expect(Math.abs(start + length - .594)).toBeLessThan(.006);
+  expect(Number.isInteger(start * 16)).toBe(false);
+  // A free move; then, quantized again (it is remembered), one onto the grid.
+  await drag(page, at(.44, 72), at(.473, 71));
+  const [moved] = await read();
+  expect(Math.abs(moved - start - .033)).toBeLessThan(.006);
+  await type(page, 'z');
+  await page.reload();
+  await page.keyboard.press('w');
+  await expect(page.locator('.roll')).toHaveAttribute('data-snap', '16');
+  await page.waitForTimeout(250);
+  const again = await plot(page);
+  await drag(page, again(.44, 71), again(.5, 72));
+  [start] = await read();
+  expect(Number.isInteger(start * 16)).toBe(true);
+});
+
+test('digits type into the piano roll at the cursor, in the octave and duration', async ({ page }) => {
+  await open(page);
+  await type(page, '3', '7', 'Enter', 'a', 'Enter');
+  expect(await notes(page)).toEqual(['0+0.25@72', '0+0.25@76', '0.25+0.25@79']);
+  await expect(page.locator('.roll-note.selected')).toHaveCount(0);
+  await expect(page.locator('.roll-cursor')).toHaveAttribute('data-at', '0.5');
+  // k and l change the octave and duration of what comes next, not what is written.
+  await type(page, 'k', 'l', 'b');
+  expect(await notes(page)).toEqual(['0+0.25@72', '0+0.25@76', '0.25+0.25@79', '0.5+0.5@92']);
+  await expect(page.locator('.editor-screen')).toHaveAttribute('data-octave', '5');
+  // A typed note out of view is scrolled to.
+  await type(page, 'j', 'j', 'j', 'j', 'j', '0');
+  await expect(page.locator('.roll-note[data-midi="21"]')).toBeInViewport();
+  await type(page, 'Backspace', 'k', 'k', 'k', 'k', 'k');
+  // Enter goes on past the end into a new measure.
+  await type(page, 'Enter', 'Enter', 'Enter', '0');
+  expect((await notes(page)).at(-1)).toBe('1.25+0.5@81');
+  await type(page, 'Backspace', 'Backspace', 'Backspace', 'Backspace');
+  await expect(page.locator('.roll-cursor')).toHaveAttribute('data-at', '0.5');
+  expect(await notes(page)).toEqual(['0+0.25@72', '0+0.25@76', '0.25+0.25@79']);
 });
 
 test('the piano roll copies to the cursor, snaps to a chosen grid, deletes, and plays from the cursor', async ({ page }) => {
@@ -111,7 +169,7 @@ test('the piano roll copies to the cursor, snaps to a chosen grid, deletes, and 
   await expect.poll(async () => Number(await page.locator('.roll-playhead').getAttribute('data-at'))).toBeGreaterThan(.7);
   await expect(page.locator('.editor-screen')).toHaveAttribute('data-playing', 'false', { timeout: 10_000 });  // the end
   await expect(page.locator('.roll-cursor')).toHaveAttribute('data-at', String(2 / 3));
-  await type(page, 'a', 'Backspace');
+  await type(page, 'i', 'Backspace');
   expect(await notes(page)).toEqual([]);
 });
 

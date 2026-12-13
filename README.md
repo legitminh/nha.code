@@ -475,15 +475,23 @@ Time runs right and pitch runs up, whatever the sheet's order and transpose sett
 labeled with their digit and octave and notes colored by octave, as everywhere. The current stream
 is solid, the other shown streams faint; pressing a faint note goes to its stream.
 
-- **Click** an empty place to add a note of the duration (**w**/**d**). Past the last measure, that adds one.
-- **Drag** a note to move it (with everything selected), or its end to change its length. Drag over
-  an empty place to select what the box touches; **shift** adds to the selection. A finger on an
-  empty place scrolls instead.
-- **snap** (**n**) is the grid notes land on, in parts of a measure, or off. **-** and **=** zoom.
+- **Press** an empty place to begin a note and lift to end it, to either side. A click without
+  moving (or a finger's tap: a moving finger scrolls) adds a note of the duration. Past the last
+  measure, that adds one.
+- **Drag** a note up and down in pitch and left and right in time (with everything selected), or
+  its end to change its length.
+- **Shift**-drag over an empty place adds what the box touches to the selection, shift-click on a
+  note adds or takes out that note, and shift-click on an empty place selects nothing.
+- **quantize** (**z**) is whether all of this goes by grid steps (on at first) or freely, and
+  **grid** (**n**) is the step, in parts of a measure (1/16 at first). **-** and **=** zoom.
+- **Typing** works as in nha.code, at the cursor: **0**–**9**, **a**, **b** write notes in the octave
+  (**o**, **j**/**k**) and duration (**w**/**d**, **h**/**l**), stacking a chord; **Enter** goes one step of the
+  duration on, and **backspace** takes back the last note there, or else goes a step back. Typed
+  notes are not selected, and typing never replaces a note. The step is the duration's, whatever the grid.
 - With notes selected, the arrows move them by a grid step or a semitone, **j**/**k** by an octave,
   **h**/**l** shorten and lengthen them, **backspace** deletes, **c**/**x** copy and cut, and **t** has
-  quantizing, loudness and moving to the current stream. **a** selects the whole stream.
-- The **ruler** puts the cursor where playing starts and **v** pastes. With nothing selected,
+  quantizing, loudness and moving to the current stream. **i** selects the whole stream.
+- The **ruler** puts the cursor where typing goes, playing starts and **v** pastes. With nothing selected,
   **Left**/**Right** move it too.
 
 ### Song format

@@ -1,8 +1,9 @@
 <!--
   The piano-roll view: time runs right and pitch runs up, whatever the sheet's order and transpose
   settings. Notes of the current stream are solid, those of the other shown streams faint.
-  Clicking an empty place adds a note, dragging over one selects what it touches; dragging a note
-  moves the selection, its ends change the length. Every command is the engine's (editor.roll).
+  Pressing an empty place begins a note and lifting ends it (a click adds one of the duration; with
+  shift, a drag selects what it touches); dragging a note moves the selection, its ends change the
+  length. Every command is the engine's (editor.roll).
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -100,13 +101,23 @@
     return () => cancelAnimationFrame(frame);
   });
   $effect(() => { const at = roll.at; untrack(() => reveal(at)); });
+  /** A typed note out of view comes to its middle. */
+  function revealPitch(midi: number) {
+    const viewport = camera.viewport;
+    if (!viewport) return;
+    const y = yOf(midi), room = viewport.clientHeight - RULER;
+    if (y >= viewport.scrollTop && y + R <= viewport.scrollTop + room) return;
+    viewport.scrollTop = Math.max(0, y + R / 2 - room / 2);
+  }
+  $effect(() => { const note = roll.typed; if (note) untrack(() => { reveal(roll.at); revealPitch(note.midi); }); });
   const playhead = $derived(player.playing ? (measures.starts[player.position.measure] ?? 0) + player.position.at : undefined);
   $effect(() => { const at = playhead; if (at !== undefined) untrack(() => reveal(at)); });
 
   // ── Pointer ──
   type Drag =
     | { kind: 'move' | 'start' | 'end'; note: RollNote; time: number; midi: number; moved: boolean; pitch: number }
-    | { kind: 'box'; time: number; midi: number; x: number; y: number; moved: boolean; add: boolean; touch: boolean };
+    | { kind: 'draw'; time: number; midi: number; x: number; y: number; moved: boolean; touch: boolean }
+    | { kind: 'box'; time: number; midi: number; x: number; y: number; moved: boolean; touch: boolean };
   let plot = $state<HTMLDivElement>();
   let drag: Drag | undefined;
   let box = $state<{ time: [number, number]; pitch: [number, number] }>();
@@ -139,7 +150,10 @@
     }
     plot!.setPointerCapture(event.pointerId);
     if (!note) {
-      drag = { kind: 'box', time, midi, x: event.clientX, y: event.clientY, moved: false, add: more, touch: event.pointerType === 'touch' };
+      const touch = event.pointerType === 'touch';
+      drag = { kind: more ? 'box' : 'draw', time, midi, x: event.clientX, y: event.clientY, moved: false, touch };
+      // A finger may be about to scroll: it sounds as it lifts.
+      if (!more && !touch) { if (player.playing) player.stop(); sound(midi); }
       return;
     }
     if (more) { project.run(() => editor.roll.select([note.id], 'toggle')); return; }
@@ -156,10 +170,17 @@
       edge = !!note && note.stream === stream && partOf(note, time) !== 'move';
       return;
     }
-    if (drag.kind === 'box') {
-      drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 5;
+    if (drag.kind === 'draw' || drag.kind === 'box') {
+      const began = drag.moved;
+      const across = drag.kind === 'draw' && !drag.touch ? 0 : event.clientY - drag.y;
+      drag.moved ||= Math.hypot(event.clientX - drag.x, across) > 5;
       // A finger scrolls the view instead.
-      if (drag.moved && !drag.touch) box = { time: [Math.min(drag.time, time), Math.max(drag.time, time)], pitch: [Math.min(drag.midi, midi), Math.max(drag.midi, midi)] };
+      if (!drag.moved || drag.touch) return;
+      if (drag.kind === 'draw') {
+        if (!began) editor.roll.beginDrag();
+        const { time: from, midi } = drag;
+        project.run(() => editor.roll.drag('draw', { stream, from, to: Math.max(0, time), midi, snap: roll.snap }), { keep: false });
+      } else box = { time: [Math.min(drag.time, time), Math.max(drag.time, time)], pitch: [Math.min(drag.midi, midi), Math.max(drag.midi, midi)] };
       return;
     }
     const { kind, note } = drag;
@@ -177,24 +198,28 @@
     const done = drag;
     drag = undefined;
     if (!done) return;
-    if (done.kind !== 'box') {
+    if (done.kind !== 'box' && done.kind !== 'draw') {
       project.run(() => {
         editor.roll.endDrag(keep);
         if (keep && !done.moved) editor.roll.select([done.note.id]);
       });
       return;
     }
-    const area = box;
-    box = undefined;
-    if (!keep) return;
-    if (area) project.run(() => editor.roll.selectBox({ ...area, stream, add: done.add }));
-    else if (!done.moved && !done.add) {
+    if (done.kind === 'draw') {
+      if (done.moved) { if (!done.touch) project.run(() => editor.roll.endDrag(keep)); return; }
+      if (!keep) return;
       project.run(() => {
         const { num, den } = editor.duration;
         editor.roll.add({ stream, at: done.time, num, den, midi: done.midi }, roll.snap);
       });
-      sound(done.midi);
+      if (done.touch) sound(done.midi);
+      return;
     }
+    const area = box;
+    box = undefined;
+    if (!keep) return;
+    if (area) project.run(() => editor.roll.selectBox({ ...area, stream, add: true }));
+    else if (!done.moved) roll.deselect();
   }
   function rule(event: PointerEvent) {
     if (disabled || !active || event.button !== 0) return;
