@@ -72,6 +72,13 @@ export type MeasureLayout = {
    * cross over the whole stream: that time is removed (played instantly).
    */
   deleted: number[];
+  /** A short measure laid out as a pickup: its frames are the end of a full measure. */
+  pickup?: boolean;
+  /**
+   * A piece of a measure too wide for a line, cut to fit (see cutMeasure), other than its first:
+   * no barline at its start. Its columns (columnOf, graces) count from the piece's start.
+   */
+  continued?: boolean;
   notes: SheetNote[];
   /**
    * reach[c] is the highest octave sounding (started or held) in column c,
@@ -108,20 +115,23 @@ export function digitOf(midi: number): string {
  * Subdivision lines of a measure of `resolution` cells: while a part holds more than `undivided`
  * cells, it is split by its smallest prime factor. Each new line is at a cell boundary no coarser
  * level took, and `segments` is how many parts the measure is split into at its level (a line is
- * drawn as that many dashes). 30 cells, 4 at most undivided: 15 (2 dashes), then 5, 10, 20 and 25
- * (6), then every other cell (30).
+ * drawn as that many dashes). `level` counts the splits from 1 (the barline is level 0): lines are
+ * colored by it. 30 cells, 4 at most undivided: 15 (2 dashes, level 1), then 5, 10, 20 and 25
+ * (6, level 2), then every other cell (30, level 3).
  */
-export function subdivisions(resolution: number, undivided: number): { cell: number; segments: number }[] {
-  const out: { cell: number; segments: number }[] = [];
+export function subdivisions(resolution: number, undivided: number): { cell: number; segments: number; level: number }[] {
+  const out: { cell: number; segments: number; level: number }[] = [];
   const taken = new Set<number>();
   let part = resolution;
   let segments = 1;
+  let level = 0;
   while (part > Math.max(1, undivided)) {
     let prime = 2;
     while (part % prime) prime++;
     part /= prime;
     segments *= prime;
-    for (let cell = part; cell < resolution; cell += part) if (!taken.has(cell)) { taken.add(cell); out.push({ cell, segments }); }
+    level += 1;
+    for (let cell = part; cell < resolution; cell += part) if (!taken.has(cell)) { taken.add(cell); out.push({ cell, segments, level }); }
   }
   return out;
 }
@@ -130,19 +140,26 @@ export function subdivisions(resolution: number, undivided: number): { cell: num
  * Where a laid-out measure's subdivision lines go, in columns from its start: at the end of the
  * frame before each subdivided cell (so grace columns stay with the frame they lead into). A short
  * measure keeps the full measure's divisions: a pickup's frames are the end of a full measure.
+ * A piece of a cut measure (see cutMeasure) has the lines inside it, including one right at its
+ * start when it was cut there.
  */
-export function subdivisionLines(measure: MeasureLayout, undivided: number): { x: number; segments: number }[] {
+export function subdivisionLines(measure: MeasureLayout, undivided: number): { x: number; segments: number; level: number }[] {
   if (measure.section) return [];
   const frames = measure.columnOf.length - 1;
   const missing = Math.max(0, measure.resolution - frames);
-  const pickup = missing > 0 && measure.deleted[0] === 0;
-  return subdivisions(measure.resolution, undivided).flatMap(({ cell, segments }) => {
+  const pickup = missing > 0 && !!measure.pickup;
+  return subdivisions(measure.resolution, undivided).flatMap(({ cell, segments, level }) => {
     const frame = pickup ? cell - missing : cell;
-    return frame > 0 && frame < frames ? [{ x: measure.columnOf[frame - 1] + 1, segments }] : [];
+    if (frame <= 0 || frame >= frames) return [];
+    const x = measure.columnOf[frame - 1] + 1;
+    return x >= 0 && x < measure.frames ? [{ x, segments, level }] : [];
   });
 }
 
-/** The column a position falls in; `offset` is the fraction of a measure from the measure's start. */
+/**
+ * The column a position falls in; `offset` is the fraction of a measure from the measure's start.
+ * In a piece of a cut measure, it is outside [0, frames) when the position is in another piece.
+ */
 export function columnAt(measure: MeasureLayout, offset: number): number {
   const frame = Math.max(0, Math.min(measure.columnOf.length - 2, Math.floor(offset * measure.resolution + 1e-9)));
   return measure.columnOf[frame];
@@ -255,7 +272,7 @@ export function layoutMeasure(source: SongMeasure, index = 0, hand?: string, pic
     ...(measure.marks ?? []).map((mark) => ({ kind: mark.kind, text: mark.text, frame: columnOf[frameOf(mark.at)] })),
   ];
   return { number: measure.number, index, plays: [index], resolution: measure.resolution, frames, unit: measure.unit, columnOf, deleted,
-    notes: placed, reach, marks, graces };
+    ...(pickup && missing > 0 ? { pickup: true } : {}), notes: placed, reach, marks, graces };
 }
 
 /** Sizes (in px) for stacking a stream's columns. */
@@ -463,6 +480,38 @@ export function stream(measures: MeasureLayout[]): StreamLayout {
 /** A measure's display width in cells. */
 export const widthOf = (measure: MeasureLayout) => measure.frames * measure.unit;
 
+/**
+ * Cuts a measure wider than `width` display cells into pieces that each fill a line, at whatever
+ * column that takes. A note crossing a cut goes on in the next piece as a continuation (holds only);
+ * a repeat sign stays on the piece holding its edge of the measure.
+ */
+export function cutMeasure(measure: MeasureLayout, width: number): MeasureLayout[] {
+  const per = Math.max(1, Math.floor(width / measure.unit + 1e-9));
+  if (measure.section || measure.frames <= per) return [measure];
+  const pieces: MeasureLayout[] = [];
+  for (let from = 0; from < measure.frames; from += per) {
+    const to = Math.min(measure.frames, from + per);
+    const inside = (column: number) => column >= from && column < to;
+    const notes = measure.notes.flatMap((note) => {
+      const start = Math.max(from, note.frame);
+      const end = Math.min(to, note.frame + note.frames);
+      return start < end ? [{ ...note, frame: start - from, frames: end - start, tied: note.tied || start > note.frame }] : [];
+    });
+    const repeat = measure.repeat && {
+      ...(from === 0 && measure.repeat.start ? { start: measure.repeat.start } : {}),
+      ...(to === measure.frames && measure.repeat.end ? { end: measure.repeat.end } : {}),
+    };
+    pieces.push({ ...measure, frames: to - from, notes, reach: measure.reach.slice(from, to),
+      columnOf: measure.columnOf.map((column) => column - from),
+      graces: measure.graces && Object.fromEntries(Object.entries(measure.graces).map(([key, columns]) => [key, columns.map((column) => column - from)])),
+      deleted: measure.deleted.filter(inside).map((column) => column - from),
+      marks: measure.marks.filter((mark) => inside(mark.frame)).map((mark) => ({ ...mark, frame: mark.frame - from })),
+      repeat: repeat && Object.keys(repeat).length ? repeat : undefined,
+      ...(from > 0 ? { continued: true } : {}) });
+  }
+  return pieces;
+}
+
 /** Packs measures into streams that fit `width` display cells; each stream wraps below the previous one. */
 export function layoutStreams(measures: MeasureLayout[], width: number): StreamLayout[] {
   const groups: MeasureLayout[][] = [];
@@ -530,15 +579,18 @@ function layoutItem(item: DisplayItem, hand?: string, transposed = false): Measu
  * out once per hand (same columns, so a column is the same moment in both hands) and both
  * hands wrap at the same measures (`width` is the stream's length, Infinity to never fold).
  * `transposed` (the stream runs down the page) gives rolled chords no column of their own.
+ * `cut` cuts a measure wider than `width` into pieces (the sheet; the editor keeps measures whole).
  */
-export function layoutItems(items: DisplayItem[], width: number, separate: boolean | string[], transposed = false): SystemLayout[] {
+export function layoutItems(items: DisplayItem[], width: number, separate: boolean | string[], transposed = false, cut = false): SystemLayout[] {
+  // With `cut`, a measure wider than a line is cut into pieces that fit (see cutMeasure).
+  const fit = (measures: MeasureLayout[]) => (cut ? measures.flatMap((measure) => cutMeasure(measure, width)) : measures);
   if (separate === false || (Array.isArray(separate) && !separate.length)) {
-    return layoutStreams(items.map((item) => layoutItem(item, undefined, transposed)), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
+    return layoutStreams(fit(items.map((item) => layoutItem(item, undefined, transposed))), width).map((s) => ({ hands: [{ hand: 'both', stream: s }] }));
   }
   // Separate hands: the left above the right; or the given streams, top to bottom. They share
-  // columns, so the first stream's wrapping holds for all.
+  // columns, so the first stream's wrapping (and cutting) holds for all.
   const ids = separate === true ? ['left', 'right'] : separate;
-  const each = ids.map((id) => items.map((item) => layoutItem(item, id, transposed)));
+  const each = ids.map((id) => fit(items.map((item) => layoutItem(item, id, transposed))));
   let index = 0;
   return layoutStreams(each[0], width).map((first) => {
     const count = first.measures.length;
@@ -729,7 +781,9 @@ export function layoutPedals(systems: SystemLayout[], measures: SongMeasure[]): 
       const measure = layout.song ?? measures[layout.index];
       if (!measure || layout.section) { offset += layout.frames; continue; }
       for (const pedal of measure.pedals ?? []) {
-        const frame = stream.x[offset + columnAt(layout, pedal.at / measure.resolution)];
+        const column = columnAt(layout, pedal.at / measure.resolution);
+        if (column < 0 || column >= layout.frames) continue;
+        const frame = stream.x[offset + column];
         if (pedal.type === 'start') {
           if (down) spans.push({ ...down, to: frame, open: false });
           down = { from: frame, changes: [], continued: false };

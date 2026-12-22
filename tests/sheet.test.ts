@@ -381,15 +381,38 @@ test('a note held across the barline keeps its row: its holds in the next measur
 
 test('subdivision lines split a measure by smallest prime factors while a part has more cells than allowed', () => {
   assert.deepEqual(subdivisions(4, 4), []);
-  assert.deepEqual(subdivisions(6, 4), [{ cell: 3, segments: 2 }]);
+  assert.deepEqual(subdivisions(6, 4), [{ cell: 3, segments: 2, level: 1 }]);
   const thirty = subdivisions(30, 4);
-  assert.deepEqual(thirty.slice(0, 5), [{ cell: 15, segments: 2 }, { cell: 5, segments: 6 }, { cell: 10, segments: 6 }, { cell: 20, segments: 6 }, { cell: 25, segments: 6 }]);
+  assert.deepEqual(thirty.slice(0, 5), [{ cell: 15, segments: 2, level: 1 }, { cell: 5, segments: 6, level: 2 }, { cell: 10, segments: 6, level: 2 },
+    { cell: 20, segments: 6, level: 2 }, { cell: 25, segments: 6, level: 2 }]);
   // Then by 5: every other cell boundary, in 30 dashes.
   assert.equal(thirty.length, 29);
-  assert.ok(thirty.slice(5).every((line) => line.segments === 30));
+  assert.ok(thirty.slice(5).every((line) => line.segments === 30 && line.level === 3));
   assert.deepEqual(subdivisions(12, 4).map((line) => [line.cell, line.segments]), [[6, 2], [3, 4], [9, 4]]);
   assert.deepEqual(subdivisions(8, 8), []);
   // Laid out: at the end of the frame before (8 cells, 4 at most undivided: one line, after frame 3).
   const measure: SongMeasure = { number: '1', resolution: 8, notes: [] };
-  assert.deepEqual(subdivisionLines(layoutMeasure(measure), 4), [{ x: 4, segments: 2 }]);
+  assert.deepEqual(subdivisionLines(layoutMeasure(measure), 4), [{ x: 4, segments: 2, level: 1 }]);
+});
+
+test('a measure wider than a line is cut into pieces that fill lines; notes crossing a cut go on as holds', async () => {
+  const { layoutItems, cutMeasure } = await import('../src/lib/sheet/layout.ts');
+  // 8 cells, a note held over cells 2–6, a line every 4 cells.
+  const measure: SongMeasure = { number: '1', resolution: 8, notes: [{ midi: 60, at: 2, len: 5 }], repeat: { start: true, end: 2 } };
+  const pieces = cutMeasure({ ...layoutMeasure(measure, 0, undefined, false), repeat: measure.repeat }, 3);
+  assert.deepEqual(pieces.map((piece) => [piece.frames, !!piece.continued]), [[3, false], [3, true], [2, true]]);
+  assert.deepEqual(pieces.map((piece) => piece.notes.map((note) => [note.frame, note.frames, note.tied])), [[[2, 1, false]], [[0, 3, true]], [[0, 1, true]]]);
+  assert.deepEqual(pieces.map((piece) => piece.repeat), [{ start: true }, undefined, { end: 2 }]);
+  // The subdivision line at cell 4 falls inside the second piece; one cut right at it starts its piece.
+  assert.deepEqual(pieces.map((piece) => subdivisionLines(piece, 4).map((line) => line.x)), [[], [1], []]);
+  const atLine = cutMeasure(layoutMeasure(measure, 0, undefined, false), 4);
+  assert.deepEqual(atLine.map((piece) => subdivisionLines(piece, 4).map((line) => line.x)), [[], [0]]);
+  // Measures that fit stay whole; the sheet's layout starts a cut measure on a line of its own.
+  const short: SongMeasure = { number: '2', resolution: 1, notes: [] };
+  const items = [short, measure, short].map((m, index) => ({ kind: 'measure' as const, measure: m, source: index, index, plays: [index],
+    pickup: false, traditional: false, opens: [], closes: [] }));
+  const systems = layoutItems(items, 3, true, false, true);
+  assert.deepEqual(systems.map((system) => system.hands.map((hand) => hand.stream.measures.map((m) => m.number).join(' '))),
+    [['2', '2'], ['1', '1'], ['1', '1'], ['1 2', '1 2']]);
+  assert.equal(layoutItems(items, 3, false).length, 3);
 });

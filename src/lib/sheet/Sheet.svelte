@@ -82,7 +82,7 @@
   let viewHeight = $state(0);
   /** A folded stream's length in display cells: the view's width, or transposed its height. */
   const foldAt = $derived(!fold ? Infinity : transposed ? Math.max(1, Math.floor((viewHeight - 24) / (ROW * .8))) : Math.max(1, Math.floor((width - 16) / CELL)));
-  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), foldAt, separateHands, transposed) : []);
+  const systems = $derived(song ? layoutItems(displayItems(song, repeatMode), foldAt, separateHands, transposed, true) : []);
   /** The sheet scrolls sideways (Keyflow's horizontal Document): along an unfolded stream, or across folded transposed columns. */
   const across = $derived(transposed === fold);
   // Transposed sizes: a display cell is T tall along the stream; a digit's slot is P wide across it.
@@ -156,12 +156,17 @@
       found.scrollIntoView(transposed ? { block: 'start', inline: 'nearest', behavior: 'smooth' } : { block: 'nearest', inline: 'start', behavior: 'smooth' });
       return;
     }
-    const line = found?.closest<HTMLElement>('.sheet-stream-box');
-    const index = Number(line?.dataset.system ?? -1);
+    // A measure cut over several lines: the line holding the followed position.
+    const index = systems.findIndex((system) => system.hands[0].stream.measures.some((piece) => piece.plays.includes(measure)
+      && inPiece(piece, columnAt(piece, follow!.offset + (piece.offsets?.[measure] ?? 0)))));
+    const line = streamsBox.querySelector<HTMLElement>(`.sheet-stream-box[data-system="${index}"]`);
     if (!line || index === followed) return;
     followed = index;
     line.scrollIntoView(transposed ? { block: 'nearest', inline: 'start', behavior: 'smooth' } : { block: 'start', behavior: 'smooth' });
   });
+
+  /** Whether a column (see columnAt) is in this measure, or this piece of a cut measure. */
+  const inPiece = (measure: { frames: number }, column: number) => column >= 0 && column < measure.frames;
 
   // A note with modifiers gets an extra half row for them, above or below the digit
   // (transposed: half a box to the left or right of it).
@@ -305,10 +310,12 @@
           {#if picking}
             <div class="pick-layer">
               {#each offsets(top) as x, m}
+                {#if !top.measures[m].continued}
                 <div class="pick-start" style:left={transposed ? undefined : `${x}px`} style:top={transposed ? `${x}px` : undefined} data-index={top.measures[m].index}>
                   <ButtonPositional on_close={() => onpick?.(top.measures[m].index)}
                     ><span class="visually-hidden">Start from measure {top.measures[m].number}</span><span aria-hidden="true">{transposed ? '▼' : '▶'}</span></ButtonPositional>
                 </div>
+                {/if}
               {/each}
             </div>
           {/if}
@@ -401,15 +408,18 @@
                 transform={`translate(${xs[m]} 0)`} onclick={() => onseek?.(measure.index)} use:pageWhole={!fold}>
                 <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                 {#if playhead && measure.plays.includes(playhead.measure)}
-                  <rect class="playhead" x={columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0)) * U} y="0"
-                    width={U} {height} />
+                  {@const column = columnAt(measure, playhead.offset + (measure.offsets?.[playhead.measure] ?? 0))}
+                  {#if inPiece(measure, column)}<rect class="playhead" x={column * U} y="0" width={U} {height} />{/if}
                 {/if}
                 {#each subdivisionLines(measure, lineWidths.undivided) as division}
-                  <!-- A subdivision line: as many dashes as parts of the measure at its level. -->
-                  <line class="subdivision" data-segments={division.segments} x1={division.x * U} x2={division.x * U} y1="0" y2={height}
+                  <!-- A subdivision line: as many dashes as parts of the measure at its level, colored by its level. -->
+                  <line class="subdivision" data-segments={division.segments} data-level={division.level} style:stroke={octaveLineColor(division.level)}
+                    x1={division.x * U} x2={division.x * U} y1="0" y2={height}
                     stroke-width={SUBDIVISION} stroke-dasharray={`${height / (2 * division.segments - 1)} ${height / (2 * division.segments - 1)}`} />
                 {/each}
-                {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
+                <!-- The barline (color 0) at every measure's start but the song's first, also at a line's start;
+                     a piece of a cut measure has none, so it reads as the previous line's measure going on. -->
+                {#if (index > 0 || m > 0) && !measure.continued}<line class="barline" style:stroke={octaveLineColor(0)} x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
                 {#if measure.repeat?.start}
                   <!-- Traditional repeat sign: thick line, thin line, two dots. -->
                   <g class="repeat-sign" data-repeat="start">
@@ -539,8 +549,6 @@
   .sheet-mark-part[data-kind='words'] { font-style: italic; }
   .hairpin { stroke: currentColor; stroke-width: 1.5; }
   .octave-zero, .octave-line { stroke: currentColor; }
-  .barline { stroke: var(--tertiary); }
-  .subdivision { stroke: var(--tertiary); }
   .measure-hit { fill: transparent; }
   .sheet-measure.seekable { cursor: pointer; }
   .sheet-measure.seekable:hover .measure-hit { fill: var(--tertiary); fill-opacity: .08; }

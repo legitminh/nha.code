@@ -260,8 +260,9 @@
                   onclick={(event) => clickMeasure(event, measure, hand)} role="presentation">
                   <rect class="measure-hit" x="0" y="0" width={widthOf(measure) * L} {height} />
                   {#each subdivisionLines(measure, lineWidths.undivided) as division}
-                    <!-- A subdivision line: as many dashes as parts of the measure at its level. -->
-                    <line class="subdivision" data-segments={division.segments} x1={division.x * U} x2={division.x * U} y1="0" y2={height}
+                    <!-- A subdivision line: as many dashes as parts of the measure at its level, colored by its level. -->
+                    <line class="subdivision" data-segments={division.segments} data-level={division.level} style:stroke={octaveLineColor(division.level)}
+                      x1={division.x * U} x2={division.x * U} y1="0" y2={height}
                       stroke-width={SUBDIVISION} stroke-dasharray={`${height / (2 * division.segments - 1)} ${height / (2 * division.segments - 1)}`} />
                   {/each}
                   {#each measure.deleted as column}
@@ -271,7 +272,7 @@
                       <line x1={(column + .85) * U} x2={(column + .15) * U} y1={height * .02} y2={height * .98} />
                     </g>
                   {/each}
-                  {#if m > 0}<line class="barline" x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
+                  {#if index > 0 || m > 0}<line class="barline" style:stroke={octaveLineColor(0)} x1="0" x2="0" y1="0" y2={height} stroke-width={MEASURE} />{/if}
                   {#if playhead && playhead.index === measure.index && playhead.hand === hand}
                     <rect bind:this={playheadRect} class="editor-playhead" data-measure={measure.index} x={playhead.from * U} y="0"
                       width={(playhead.to - playhead.from) * U} {height} />
@@ -348,8 +349,6 @@
   .sheet-mark { fill: currentColor; font-size: calc(var(--min-box) * .8); font-family: var(--font-mono, ui-monospace, monospace); dominant-baseline: central; white-space: pre; }
   .octave-zero, .octave-line { stroke: currentColor; }
   .octave-glyph line { stroke-linecap: round; }
-  .barline { stroke: var(--tertiary); }
-  .subdivision { stroke: var(--tertiary); }
   .measure-hit { fill: transparent; cursor: text; }
   .sheet-note {
     fill: currentColor;
