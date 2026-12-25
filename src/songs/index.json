@@ -98,6 +98,15 @@
     ]
   },
   {
+    "id": "passacaglia",
+    "title": "Passacaglia (Handel/Halvorsen)",
+    "composer": "George Frideric Handel, arr. Johan Halvorsen",
+    "tags": [
+      "classical",
+      "western"
+    ]
+  },
+  {
     "id": "prelude-in-c",
     "title": "Prelude in C major, BWV 846",
     "composer": "Johann Sebastian Bach",

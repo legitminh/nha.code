@@ -18,5 +18,6 @@
   { "id": "four-seasons-spring", "title": "The Four Seasons: Spring, 1st movement", "composer": "Antonio Vivaldi", "path": "./mxl/2/54/Qmcy9qtMnJQ8BaWKEnd5Ao7cr9W8a1u9LC49WNbNGg9ShD.mxl", "tags": ["classical", "western"] },
   { "id": "four-seasons-summer", "title": "The Four Seasons: Summer, 3rd movement", "composer": "Antonio Vivaldi", "path": "./mxl/13/14/QmVCyFhS2bCYTxPnCMLX3D5hMXBxKHT1Gt3J9GchhbcyiQ.mxl", "tags": ["classical", "western"] },
   { "id": "four-seasons-autumn", "title": "The Four Seasons: Autumn, 3rd movement", "composer": "Antonio Vivaldi", "path": "./mxl/4/21/QmegiT7WLMvXAJm1aGnbSNh86TvypvkyrauaeUqu6FVvFY.mxl", "tags": ["classical", "western"] },
-  { "id": "four-seasons-winter", "title": "The Four Seasons: Winter, 1st movement", "composer": "Antonio Vivaldi", "path": "./mxl/17/30/QmZLQY6AE5u94cXBbFD8EnPsNT4NogesbpRa7cfk9iwfcM.mxl", "tags": ["classical", "western"] }
+  { "id": "four-seasons-winter", "title": "The Four Seasons: Winter, 1st movement", "composer": "Antonio Vivaldi", "path": "./mxl/17/30/QmZLQY6AE5u94cXBbFD8EnPsNT4NogesbpRa7cfk9iwfcM.mxl", "tags": ["classical", "western"] },
+  { "id": "passacaglia", "title": "Passacaglia (Handel/Halvorsen)", "composer": "George Frideric Handel, arr. Johan Halvorsen", "path": "./mxl/4/8/Qme9QyPowPWgPLW5hsyamiBuUP2G3gnTin21M6BcUcnJPQ.mxl", "tags": ["classical", "western"] }
 ]
