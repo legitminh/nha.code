@@ -1,5 +1,17 @@
 [
   {
+    "id": "comptine",
+    "title": "Comptine d'un autre été, l'après-midi",
+    "composer": "Yann Tiersen",
+    "tags": [
+      "western"
+    ],
+    "file": "scripts/imports/comptine.mid",
+    "options": {
+      "split": 65
+    }
+  },
+  {
     "id": "qi-feng-le",
     "title": "Qi Feng Le (起风了)",
     "composer": "Yu Takahashi",

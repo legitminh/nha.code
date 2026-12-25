@@ -18,6 +18,14 @@
     ]
   },
   {
+    "id": "comptine",
+    "title": "Comptine d'un autre été, l'après-midi",
+    "composer": "Yann Tiersen",
+    "tags": [
+      "western"
+    ]
+  },
+  {
     "id": "fantaisie-impromptu",
     "title": "Fantaisie-Impromptu, Op. 66",
     "composer": "Frédéric Chopin",
