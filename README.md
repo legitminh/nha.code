@@ -574,16 +574,18 @@ upstream revision and parses the data without evaluating downloaded JavaScript.
 
 ## Keyflow
 
-Version **0.27.0**, latest release verified on 2026-12-09, from upstream revision
-`7a09693` (archive SHA-256 `ba6b9455602c29adeb98390ca550cb36bf68ca4d89996247c0a92d116ba94d1d`).
+Version **0.44.0**, latest release verified on 2026-12-31, from upstream revision
+`9ceb135` (archive SHA-256 `078fda3e5c8f1a7df119e172271f8a32607668e3525e89acdbd04ed3f7303e2e`).
 0.22.0 added horizontal scrolling (`Document direction="horizontal"`), which the sheet uses;
 0.23.0 gives every viewport its own scroll tracker, so the sheet and the editor scroll apart;
 0.24.0 adds `page_windows` and offscreen cameras, which the PDF export pages with;
 0.25.0 dims a stream segment the view cuts off to 50%, fading it in as paging anchors it;
 0.26 hides a keypath that would push its button off screen and keeps keypaths from narrowing;
 0.27.0 makes shortcut tints opaque and stronger in dark color schemes, so each theme here
-declares its `colorScheme` (sepia is light).
-Keyflow ships the app's font, Noto Sans Mono, with the slashed zero turned on. Octave
+declares its `colorScheme` (sepia is light);
+0.44.0 makes Noto Sans the default font.
+The interface uses Keyflow's Noto Sans. The sheet and the piano roll, whose digits line up in
+columns, use Noto Sans Mono, which Keyflow ships too (`--font-mono`). Octave
 colors come from Keyflow's color library: `bucket_hue(12, 3, n)` rendered by its color
 engine (OKLCH by default) in the `ink` role; PDF export converts them to sRGB with
 `css_color_to_rgb`.

@@ -353,7 +353,7 @@
   onDestroy(() => { engine.dispose(); player.dispose(); });
 </script>
 
-<Keyflow options={{ storagePrefix: 'nhacode:', lockstep: false, keypathVisible: 'auto', themes: [
+<Keyflow options={{ storagePrefix: 'nhacode:', language: 'en', lockstep: false, keypathVisible: 'auto', themes: [
   { name: 'light', colorScheme: 'light', name_to_color: { '--primary': '#000000', '--secondary': '#000000', '--tertiary': '#808080', '--background': '#ffffff' } },
   { name: 'dark', colorScheme: 'dark', name_to_color: { '--primary': '#ffffff', '--secondary': '#ffffff', '--tertiary': '#8c8c8c', '--background': '#000000' } },
   { name: 'sepia', colorScheme: 'light', name_to_color: { '--primary': '#3b2f1e', '--secondary': '#3b2f1e', '--tertiary': '#9a8b73', '--background': '#f4ecd8' } },

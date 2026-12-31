@@ -96,7 +96,7 @@ main.transposed { --rows: 8; --columns: 12; }
 .subkeyframe-overlay > .subkeyframe-panel {
   color: var(--primary);
   background: var(--background);
-  font: var(--text-size) / var(--min-box) var(--font-mono);
+  font: var(--text-size) / var(--min-box) var(--font-sans);
 }
 /* A setting with its value: a label, then Keyflow controls, wrapping as a stream. */
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; }
